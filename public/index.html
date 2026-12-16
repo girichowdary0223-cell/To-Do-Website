@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planner</title>
+<meta name="description" content="Your to-do list with reminders, and notes for meetings, discussions and thoughts. Create a free account with your email or mobile number.">
+<meta name="theme-color" content="#d8d8d4">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+
+<!-- ============ welcome: log in / create account ============ -->
+<div id="auth" hidden>
+ <section class="ahero band">
+  <div class="wrap agrid">
+   <div class="apitch">
+    <p class="brand"><span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Planner</p>
+    <h1 class="ah">Your to-do list, reminders and notes in one place</h1>
+    <p class="alead">Create a free account with your email or mobile number. Your list is private to you and follows you to any phone or laptop.</p>
+    <div class="preview" aria-hidden="true">
+     <div class="pv-head"><span>Year</span><span>Date</span><span>Day</span><span>To-do</span><span>Reminder</span></div>
+     <div class="pv-row"><i class="pv-box on"></i><b class="pv-y">2026</b><b class="pv-d">16 Dec</b><b class="pv-w">Wednesday</b><span class="pv-t done">Pay electricity bill</span><span class="pv-r"></span></div>
+     <div class="pv-row"><i class="pv-box"></i><b class="pv-y">2026</b><b class="pv-d">16 Dec</b><b class="pv-w">Wednesday</b><span class="pv-t">Call the bank about the card</span><span class="pv-r">4:00 PM</span></div>
+     <div class="pv-row"><i class="pv-box"></i><b class="pv-y">2026</b><b class="pv-d">17 Dec</b><b class="pv-w">Thursday</b><span class="pv-t">Team meeting slides</span><span class="pv-r">10:30 AM</span></div>
+     <div class="pv-ring"><span>Reminder · 4:00 PM</span><b>Call the bank about the card</b></div>
+     <p class="pv-note">Example</p>
+    </div>
+   </div>
+
+   <div class="acard">
+    <div class="atabs" role="tablist" aria-label="Account">
+     <button type="button" role="tab" data-am="login" aria-selected="true">Log in</button>
+     <button type="button" role="tab" data-am="signup" aria-selected="false">Create account</button>
+    </div>
+    <form id="af" novalidate>
+     <h2 id="a-title">Welcome back</h2>
+     <p class="asub" id="a-sub">Log in with the email or mobile number you signed up with.</p>
+     <div class="via" role="radiogroup" aria-label="Use">
+      <label><input type="radio" name="via" value="email" checked><span>Email</span></label>
+      <label><input type="radio" name="via" value="phone"><span>Mobile number</span></label>
+     </div>
+     <label data-for="signup">Your name <span class="opt">(optional)</span><input id="a-name" type="text" autocomplete="name" maxlength="60"></label>
+     <label><span id="a-id-l">Email address</span><input id="a-id" type="email" autocomplete="username" inputmode="email" maxlength="254" required></label>
+     <p class="fh" id="a-id-h" hidden>Include your country code, for example +91 98765 43210.</p>
+     <label data-for="reset">Recovery code<input id="a-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" maxlength="20"></label>
+     <label><span id="a-pw-l">Password</span>
+      <span class="pw"><input id="a-pw" type="password" autocomplete="current-password" maxlength="200" required><button type="button" class="show" data-show="a-pw">Show</button></span>
+     </label>
+     <p class="fh" data-for="signup reset">At least 8 characters.</p>
+     <label data-for="signup reset">Confirm password<input id="a-pw2" type="password" autocomplete="new-password" maxlength="200"></label>
+     <p class="aerr" id="a-err" role="alert"></p>
+     <button class="go wide" type="submit" id="a-go">Log in</button>
+     <div class="alinks">
+      <button type="button" class="lnk" id="a-forgot" data-for="login">Forgot password?</button>
+      <button type="button" class="lnk" id="a-back" data-for="reset">Back to log in</button>
+     </div>
+    </form>
+   </div>
+  </div>
+ </section>
+ <footer class="foot band">
+  <div class="wrap"><p class="sm">Your password is stored only as a scrambled hash, never as plain text. Each person sees only their own tasks and notes.</p></div>
+ </footer>
+</div>
+
+<!-- ============ the planner ============ -->
+<div id="app" hidden>
+<section class="hero band">
+ <div class="wrap">
+  <header class="bar">
+   <span class="logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+   <nav class="nav" aria-label="Pages">
+    <a href="#todo" data-nav="todo" aria-current="page">To-do list</a>
+    <a href="#notes" data-nav="notes">Notes</a>
+   </nav>
+   <span class="net" id="net" hidden>Offline · will save when you’re back</span>
+   <button type="button" class="me" id="me-btn" aria-label="Your account"><span class="av" id="av">?</span><span class="mn" id="mn"></span></button>
+  </header>
+  <div class="ht">
+   <div>
+    <h1 id="h1">My to-do list</h1>
+    <p class="sub"><span id="h-left" data-v="todo">Nothing left for today</span><span id="h-notes" data-v="notes" hidden>No notes yet</span><br>Next reminder: <b id="h-next">none set</b></p>
+   </div>
+   <div class="today" aria-label="Today">
+    <div><span>Year</span><b id="h-y">&nbsp;</b></div>
+    <div><span>Date</span><b id="h-d">&nbsp;</b></div>
+    <div><span>Day</span><b><span class="wl" id="h-wl"></span><span class="ws" id="h-ws"></span></b></div>
+    <div><span>Time</span><b id="h-t">&nbsp;</b></div>
+   </div>
+  </div>
+  <div class="notice" id="snd" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>Click or tap anywhere on this page once to switch on the reminder sound.</span></div>
+  <div class="notice" id="alrt" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Get a pop-up on your screen when a reminder is due, even while this tab is minimized.</span><button type="button" class="solid sm-btn" id="alrt-btn">Allow pop-up alerts</button></div>
+
+  <form id="add" class="add" autocomplete="off" data-v="todo">
+   <label class="f-text">To-do
+    <input id="t-text" type="text" maxlength="500" placeholder="What do you need to do?" enterkeyhint="done">
+   </label>
+   <label class="f-date">Date
+    <input id="t-date" type="date" required>
+    <span class="read" id="t-read"></span>
+   </label>
+   <label class="f-time">Reminder time
+    <input id="t-time" type="time">
+    <span class="read">Optional</span>
+   </label>
+   <button class="go" type="submit">Add task</button>
+   <div class="quick">
+    <span>Date:</span>
+    <button type="button" class="chip" data-q="0">Today</button>
+    <button type="button" class="chip" data-q="1">Tomorrow</button>
+    <button type="button" class="chip" data-q="7">Next week</button>
+    <span><i>Remind:</i></span>
+    <button type="button" class="chip" data-q="m15">In 15 min</button>
+    <button type="button" class="chip" data-q="m60">In 1 hour</button>
+   </div>
+  </form>
+
+  <div class="newn" data-v="notes" hidden>
+   <button type="button" data-new="meeting"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M14.5 14.6a4.5 4.5 0 0 1 6 4.4"/></svg></span><span><b>Meeting note</b><small>Points, decisions, action items</small></span></button>
+   <button type="button" data-new="discussion"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-3"/></svg></span><span><b>Discussion</b><small>What was said and agreed</small></span></button>
+   <button type="button" data-new="thought"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17h6"/><path d="M10 20.5h4"/><path d="M8.5 14.5A6 6 0 1 1 15.5 14.5c-.6.5-.9 1.3-.9 2.5H9.4c0-1.2-.3-2-.9-2.5z"/></svg></span><span><b>My thought</b><small>Ideas and things to remember</small></span></button>
+  </div>
+ </div>
+</section>
+
+<main class="band main" id="v-todo" data-v="todo">
+ <div class="wrap">
+  <div class="tools">
+   <div class="tabs scroll" id="tabs" role="tablist" aria-label="Show tasks">
+    <button type="button" role="tab" data-f="today" aria-selected="false">Today <span id="n-today">0</span></button>
+    <button type="button" role="tab" data-f="upcoming" aria-selected="false">Upcoming <span id="n-upcoming">0</span></button>
+    <button type="button" role="tab" data-f="all" aria-selected="true">All <span id="n-all">0</span></button>
+    <button type="button" role="tab" data-f="done" aria-selected="false">Done <span id="n-done">0</span></button>
+   </div>
+   <input id="q" type="search" placeholder="Search tasks" aria-label="Search tasks">
+  </div>
+  <table>
+   <thead><tr><th><span class="sr">Done</span></th><th>Year</th><th>Date</th><th>Day</th><th>To-do</th><th>Reminder</th><th><span class="sr">Edit or delete</span></th></tr></thead>
+   <tbody id="rows"></tbody>
+  </table>
+  <div class="below"><button type="button" class="ghost" id="clear">Clear finished tasks</button></div>
+ </div>
+</main>
+
+<section class="band main" id="v-notes" data-v="notes" hidden>
+ <div class="wrap notes" id="notes-wrap">
+  <div class="nlist">
+   <input id="nq" type="search" placeholder="Search notes" aria-label="Search notes">
+   <div class="kinds" id="kinds" aria-label="Show notes">
+    <button type="button" data-k="all" aria-pressed="true">All <span id="nc-all">0</span></button>
+    <button type="button" data-k="meeting" aria-pressed="false">Meeting <span id="nc-meeting">0</span></button>
+    <button type="button" data-k="discussion" aria-pressed="false">Discussion <span id="nc-discussion">0</span></button>
+    <button type="button" data-k="thought" aria-pressed="false">Thought <span id="nc-thought">0</span></button>
+    <button type="button" data-k="imp" aria-pressed="false">Important <span id="nc-imp">0</span></button>
+   </div>
+   <div class="nitems" id="nitems"></div>
+  </div>
+  <div class="ned" id="ned">
+   <div class="ned-empty" id="ned-empty">
+    <svg viewBox="0 0 120 96" aria-hidden="true"><rect x="14" y="4" width="92" height="88" rx="10"/><path d="M14 22h92"/><path d="M30 40h60M30 54h60M30 68h38"/><path d="M8 34h12M8 52h12M8 70h12"/></svg>
+    <p><b>Pick a note, or start a new one</b><br>Use the buttons above for a meeting, a discussion or a thought.</p>
+   </div>
+   <div id="ned-body" hidden>
+    <div class="ntop">
+     <button type="button" class="ghost back" id="n-back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>All notes</button>
+     <div class="kseg" id="kseg" role="radiogroup" aria-label="Type of note">
+      <label><input type="radio" name="nk" value="meeting"><span>Meeting</span></label>
+      <label><input type="radio" name="nk" value="discussion"><span>Discussion</span></label>
+      <label><input type="radio" name="nk" value="thought"><span>Thought</span></label>
+     </div>
+     <button type="button" class="ghost tog" id="n-imp" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4L17 12H5"/></svg>Important</button>
+     <button type="button" class="ib" id="n-del" aria-label="Delete note" title="Delete note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15"/><path d="M10 7V4.5h4V7"/><path d="M6.5 7l1 13h9l1-13"/></svg></button>
+    </div>
+    <input id="n-title" class="ntitle" type="text" maxlength="200" placeholder="Title, for example Weekly team meeting" aria-label="Note title">
+    <div class="nmeta">
+     <div><span>Year</span><b id="m-y"></b></div>
+     <div><span>Date</span><b id="m-d"></b></div>
+     <div><span>Day</span><b><span class="wl" id="m-wl"></span><span class="ws" id="m-ws"></span></b></div>
+     <div><span>Time</span><b id="m-t"></b></div>
+    </div>
+    <h2 class="nh">Key points</h2>
+    <form id="n-pform" class="pform" autocomplete="off">
+     <input id="n-point" type="text" maxlength="300" placeholder="Type a point and press Enter" aria-label="New point" enterkeyhint="enter">
+     <button type="submit" class="solid">Add</button>
+    </form>
+    <p class="hint" id="n-pempty">Flag the important points, or send action items straight to your to-do list.</p>
+    <ol class="points" id="n-points"></ol>
+    <h2 class="nh">Notes</h2>
+    <textarea id="n-body" maxlength="30000" placeholder="Write freely: details, decisions, your own thoughts…" aria-label="Notes"></textarea>
+    <p class="saved" id="n-saved"></p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<footer class="foot band">
+ <div class="wrap">
+  <div>
+   <p><b>How reminders work.</b> Reminders ring while this page is open in your browser, whether it is on screen or in a minimized tab: a chime plays and a large yellow reminder appears that you can snooze or mark done. When the browser is closed nothing rings, and reminders that pass while it is closed stay quiet; they show as “passed” in your list.</p>
+  </div>
+  <div class="fb">
+   <button type="button" class="ghost" id="test">Test the chime</button>
+  </div>
+ </div>
+</footer>
+</div>
+
+<!-- ============ dialogs ============ -->
+<dialog id="ed" aria-labelledby="ed-h">
+ <form class="dlg" id="edf">
+  <h2 id="ed-h">Edit task</h2>
+  <label>To-do<textarea id="e-text" maxlength="500" rows="2"></textarea></label>
+  <div class="two">
+   <label>Date<input id="e-date" type="date" required></label>
+   <label><span class="tline">Reminder time <button type="button" class="lnk" id="e-clear">Clear</button></span><input id="e-time" type="time"></label>
+  </div>
+  <label class="row"><input id="e-done" type="checkbox"> Done</label>
+  <div class="acts">
+   <button type="button" class="ghost danger" id="e-del">Delete</button>
+   <button type="button" class="ghost" id="e-cancel">Cancel</button>
+   <button type="submit" class="solid">Save</button>
+  </div>
+ </form>
+</dialog>
+
+<dialog id="ring" class="ring" aria-labelledby="ring-t">
+ <div class="dlg">
+  <p class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span id="ring-k">Reminder</span></p>
+  <p class="t" id="ring-t"></p>
+  <div class="acts">
+   <button type="button" class="solid" data-r="done">Mark done</button>
+   <button type="button" data-r="5">Snooze 5 min</button>
+   <button type="button" data-r="15">Snooze 15 min</button>
+   <button type="button" data-r="x">Dismiss</button>
+  </div>
+  <p class="more" id="ring-more"></p>
+ </div>
+</dialog>
+
+<dialog id="rc" aria-labelledby="rc-h">
+ <div class="dlg">
+  <h2 id="rc-h">Save your recovery code</h2>
+  <p>If you ever forget your password, this code lets you set a new one. It is shown only this once, so write it down or keep it somewhere safe.</p>
+  <p class="code" id="rc-code"></p>
+  <div class="acts">
+   <button type="button" class="ghost" id="rc-copy">Copy code</button>
+   <button type="button" class="solid" id="rc-ok">I’ve saved it</button>
+  </div>
+ </div>
+</dialog>
+
+<dialog id="acct" aria-labelledby="ac-h">
+ <div class="dlg">
+  <h2 id="ac-h">Your account</h2>
+  <p class="who"><b id="ac-name"></b><br><span id="ac-login"></span></p>
+  <form id="pwf" class="sect" novalidate>
+   <h3>Change password</h3>
+   <label>Current password<input id="pw-cur" type="password" autocomplete="current-password" maxlength="200"></label>
+   <label>New password<input id="pw-new" type="password" autocomplete="new-password" maxlength="200"></label>
+   <p class="aerr" id="pw-err" role="alert"></p>
+   <button type="submit" class="solid">Change password</button>
+  </form>
+  <details class="sect">
+   <summary>Delete my account</summary>
+   <form id="delf" novalidate>
+    <p>This permanently deletes your account with all its tasks and notes.</p>
+    <label>Password<input id="del-pw" type="password" autocomplete="current-password" maxlength="200"></label>
+    <p class="aerr" id="del-err" role="alert"></p>
+    <button type="submit" class="ghost danger">Delete my account</button>
+   </form>
+  </details>
+  <div class="acts">
+   <button type="button" class="ghost" id="ac-out">Log out</button>
+   <button type="button" class="solid" id="ac-close">Close</button>
+  </div>
+ </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<p class="loading" id="loading">Loading…</p>
+
+<script src="/app.js"></script>
+</body>
+</html>

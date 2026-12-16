@@ -1,0 +1,201 @@
+# Planner: to-do list, reminders and notes
+
+A website anyone can use with their own account. A person signs up with an
+**email address or a mobile number** and a password; after that, only they
+see their tasks and notes, on any phone or laptop.
+
+- **To-do list**: Year, Date and Day columns, with an optional reminder time
+  on each task.
+- **Notes**: for meetings, discussions and your own thoughts. Each note has
+  quick key points (mark one as important, or turn it into a to-do) and free
+  text that saves by itself.
+- **Reminders**: they ring while the site is open in a browser tab, whether
+  the tab is on screen or minimized. When the browser is closed nothing rings,
+  and a reminder whose time passed while it was closed stays quiet and shows
+  as "passed".
+
+---
+
+## 1. Put it online
+
+Pick **one** of the three options. Option A costs nothing. Option B is the
+easiest to keep running. Option C is for your own computer or server.
+
+Options A and B deploy from GitHub. First put this folder in a GitHub
+repository: on github.com, create a new repository, then use
+**Add file → Upload files** and drag in everything from this folder.
+(Button names on these sites change from time to time, so they may differ
+a little from the steps below.)
+
+### Option A: Render + Neon (free)
+
+1. **Database.** Make a free account at **neon.tech**, create a project, and
+   copy its **connection string**. It starts with `postgresql://`.
+2. **Website.** Make a free account at **render.com**, then choose
+   **New → Web Service** and pick your GitHub repository.
+   - Language / runtime: **Node**
+   - Build command: `npm ci --omit=dev`
+   - Start command: `npm start`
+   - Instance type: **Free**
+   - Environment variables: add `DATABASE_URL` and paste the Neon
+     connection string as its value.
+3. Click **Deploy**. When it finishes, Render shows your site's address,
+   for example `https://your-planner.onrender.com`. Share that link.
+
+Free Render sites go to sleep after about 15 minutes with no visitors, so
+the first visit after that takes up to a minute to load. Reminders are not
+affected: they run in each person's browser.
+
+> On Render you **must** set `DATABASE_URL`. Without it the site saves data
+> in a file, and Render's free disk is wiped on every restart.
+
+### Option B: Railway (about $5 a month, never sleeps)
+
+1. Make an account at **railway.com** and choose **New Project → Deploy from
+   GitHub repo**, then pick your repository.
+2. In the same project, add **Database → PostgreSQL**.
+3. Open your website service. Under **Variables**, add `DATABASE_URL` with
+   the value `${{Postgres.DATABASE_URL}}` (Railway fills in the real address).
+4. Under **Settings → Networking**, choose **Generate Domain**. That is your
+   link to share.
+
+Railway finds `npm start` by itself and sets `PORT` for you.
+
+### Option C: Your own computer or server
+
+**With Node.js**
+
+1. Install **Node.js 22.13 or newer** (the "LTS" download at nodejs.org).
+2. Open a terminal in this folder and run:
+   ```bash
+   npm install
+   ```
+   ```bash
+   npm start
+   ```
+3. Open **http://localhost:3000**.
+
+Everything is saved in `data/planner.db` inside this folder. You don't need
+a database server.
+
+**With Docker**
+
+```bash
+docker build -t planner .
+```
+```bash
+docker run -d --name planner -p 3000:3000 -v planner-data:/data --restart unless-stopped planner
+```
+
+Data is kept in the `planner-data` volume, so it survives restarts and
+updates.
+
+**Making it reachable from the internet (https)**
+
+Browsers only allow the pop-up reminder alerts on secure (https) sites, and
+passwords should never travel without https. The simplest way is
+[Caddy](https://caddyserver.com), which gets a free certificate by itself.
+Point your domain at the server, then run:
+
+```bash
+caddy reverse-proxy --from planner.example.com --to localhost:3000
+```
+
+If you use nginx instead, keep these lines in the `location` block so
+logins work:
+
+```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+---
+
+## 2. Settings
+
+All settings are optional.
+
+| Setting        | What it does                                                         | Default                 |
+| -------------- | -------------------------------------------------------------------- | ----------------------- |
+| `PORT`         | The port the website listens on.                                      | `3000`                  |
+| `DATABASE_URL` | A PostgreSQL connection string. When set, all data is stored there. | not set (uses a file)   |
+| `DATA_DIR`     | Folder for the database file when `DATABASE_URL` is not set.         | `./data` (`/data` in Docker) |
+
+The file database needs a disk that is kept between restarts: your own
+computer, a server, a Docker volume, or a hosting "persistent disk".
+
+---
+
+## 3. How accounts work
+
+- **Sign up** with an email address **or** a mobile number, plus a password
+  of at least 8 characters. A name is optional.
+- **Mobile numbers need the country code** when signing up, for example
+  `+91 98765 43210` or `+1 415 555 0100`. When logging in, the `+` can be
+  left out.
+- **Recovery code.** Right after sign-up, the site shows a one-time code
+  such as `7KQ2M-PX4RA`. If someone forgets their password, they choose
+  **Forgot password?** and enter the code to set a new one. They then get a
+  new code. The site sends no emails or text messages, so nothing costs
+  money and there is no outside service to set up. **If someone loses both
+  their password and their code, the account can't be recovered.**
+- People can change their password, log out, or delete their account (and
+  all of its data) from the round account button at the top right.
+
+### Security
+
+- Passwords are stored only as a salted **scrypt** hash, never as plain text.
+- Logins last 30 days, in a cookie that page scripts can't read. Changing or
+  resetting a password signs out every other device.
+- After too many wrong passwords, logins to that account (or from that
+  network address) are blocked for a few minutes.
+- Each person can only read and change their own tasks and notes.
+
+---
+
+## 4. Reminders, in detail
+
+- A reminder rings at its time while the site is open in any browser tab,
+  including a minimized tab or a tab in the background. A chime plays, a
+  large yellow reminder appears, and the person can mark the task **done**
+  or **snooze** it for 5 or 15 minutes.
+- After a person taps **Allow pop-up alerts**, the system notification
+  appears too, even when another window is in front. This needs https (or
+  `localhost`).
+- When the browser is closed, nothing rings. Reminders that passed while it
+  was closed do not ring later; the list shows them as "passed".
+- Phones pause pages that are not on screen to save battery. For a reminder
+  to ring on a phone, keep the site open on screen or in a recent tab.
+
+---
+
+## 5. Backups
+
+- **PostgreSQL** (Neon, Railway): use the backup feature of your provider.
+- **File database**: stop the site and copy the `data` folder (or the
+  `planner-data` Docker volume).
+
+## 6. Checking that it works
+
+```bash
+npm test
+```
+
+This runs 11 automatic checks against a temporary database: sign-up and
+login by email and by mobile number, wrong passwords, password reset with
+the recovery code, keeping each person's data separate, size limits, attack
+protection and rate limits. To run them against PostgreSQL, set
+`DATABASE_URL` first.
+
+## Files
+
+```
+server.js          the web server and all /api routes
+lib/auth.js        passwords, logins, recovery codes, rate limits
+lib/db.js          database (PostgreSQL, or a built-in SQLite file)
+lib/validate.js    checks every task and note before saving
+public/            the website itself (HTML, CSS, JavaScript, icons)
+test/api.test.js   automatic checks
+Dockerfile         container image for Option C
+```
