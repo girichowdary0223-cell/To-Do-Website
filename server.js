@@ -37,6 +37,7 @@ const CSP = [
 ].join('; ');
 
 function securityHeaders(req, res) {
+  res.setHeader('X-Planner', '1'); // lets the page's worker tell this server's answers from a hosting wait page
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');

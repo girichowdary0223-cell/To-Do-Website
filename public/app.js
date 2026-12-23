@@ -247,13 +247,22 @@ function fillPreview(){
  const r=$$('.pv-r');r[1].textContent=TM.format(t1);r[2].textContent=TM.format(t2);
  $('.pv-ring span').textContent='Reminder · '+TM.format(t1);
 }
+/* ---------- loading screen ---------- */
+// The 3D logo plays for at least about 1.7 seconds after the page opens, then fades away.
+const ldEl=$('#loading'),calm=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+let ldDone=false;
+function hideLoader(){
+ if(ldDone)return;ldDone=true;
+ const wait=calm?0:Math.max(0,1700-performance.now());
+ setTimeout(()=>{ldEl.classList.add('out');setTimeout(()=>{ldEl.hidden=true},500)},wait);
+}
 function showAuth(msg){
- $('#loading').hidden=true;$('#app').hidden=true;$('#auth').hidden=false;
+ hideLoader();$('#app').hidden=true;$('#auth').hidden=false;
  document.title='Planner';setErr(msg||'');
 }
 async function enter(user){
  me=user;
- $('#loading').hidden=true;$('#auth').hidden=true;$('#app').hidden=false;
+ hideLoader();$('#auth').hidden=true;$('#app').hidden=false;
  paintMe(user);(user.name||(user.kind==='email'?user.login:'')).trim().charAt(0).toUpperCase();
  T.reset();N.reset();R.reset();SH.teams=[];SH.tasks=new Map();SH.notes=new Map();teamsChanged();
  show();lastMin='';tick();
@@ -908,8 +917,22 @@ document.addEventListener('keydown',e=>{
 /* ---------- start ---------- */
 tDate.value=ymd(new Date());readout();
 setMode('login');setVia();fillPreview();
+// A free server that has been quiet takes up to a minute to wake up. Until it answers,
+// the loading screen keeps playing and the app asks again every few seconds.
 (async()=>{
- try{const j=await api('GET','/api/me');if(j.user){await enter(j.user);return}showAuth('')}
- catch(e){showAuth(e.status===0?'Cannot reach Planner right now. Check your connection, then reload the page.':'')}
+ const t0=Date.now(),NO='Cannot reach Planner right now. Check your connection, then reload the page.';
+ const slow=setTimeout(()=>{$('#ld-msg').textContent='Waking up the server… after a quiet spell this can take up to a minute.'},4000);
+ const done=()=>clearTimeout(slow);
+ for(;;){
+  try{
+   const j=await api('GET','/api/me');
+   if(j&&'user' in j){done();if(j.user)await enter(j.user);else showAuth('');return}
+  }catch(e){
+   if(e.status===0&&navigator.onLine===false){done();showAuth(NO);return}
+   if(e.status>=400&&e.status<500){done();showAuth('');return}
+  }
+  if(Date.now()-t0>120000){done();showAuth(NO);return}
+  await new Promise(r=>setTimeout(r,3000));
+ }
 })();
 })();

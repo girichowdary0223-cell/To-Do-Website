@@ -10,6 +10,10 @@ see their tasks and notes, on any phone or laptop.
   quick key points (mark one as important, or turn it into a to-do) and a
   notes checklist: every line has its own tick box and Enter starts a new
   line. Everything saves by itself.
+- **Loading screen**: a 3D logo cube and the name "Planner" animate while
+  the site starts. After the first visit the browser keeps a copy of the page
+  (not anyone's data), so while a free server is waking up the animation
+  plays straight away until the server answers.
 - **Teams**: create a team and send its code to the people you want in it.
   Each task and note can be **private** (only you) or **shared** with one of
   your teams. For a shared task you choose who the reminder rings for: only

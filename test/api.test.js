@@ -57,6 +57,7 @@ test('home page loads with security headers', async () => {
   assert.match(await r.text(), /Create account/);
   assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
   assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.equal(r.headers.get('x-planner'), '1');
   assert.equal((await fetch(BASE + '/../server.js')).status, 404);
   assert.equal((await fetch(BASE + '/lib/auth.js')).status, 404);
 });
