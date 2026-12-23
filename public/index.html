@@ -79,6 +79,7 @@
    <nav class="nav" aria-label="Pages">
     <a href="#todo" data-nav="todo" aria-current="page">To-do list</a>
     <a href="#notes" data-nav="notes">Notes</a>
+    <a href="#team" data-nav="team">Team</a>
    </nav>
    <span class="net" id="net" hidden>Offline · will save when you’re back</span>
    <button type="button" class="me" id="me-btn" aria-label="Your account"><span class="av" id="av">?</span><span class="mn" id="mn"></span></button>
@@ -86,7 +87,7 @@
   <div class="ht">
    <div>
     <h1 id="h1">My to-do list</h1>
-    <p class="sub"><span id="h-left" data-v="todo">Nothing left for today</span><span id="h-notes" data-v="notes" hidden>No notes yet</span><br>Next reminder: <b id="h-next">none set</b></p>
+    <p class="sub"><span id="h-left" data-v="todo">Nothing left for today</span><span id="h-notes" data-v="notes" hidden>No notes yet</span><span id="h-team" data-v="team" hidden>Share tasks and notes with your team</span><br>Next reminder: <b id="h-next">none set</b></p>
    </div>
    <div class="today" aria-label="Today">
     <div><span>Year</span><b id="h-y">&nbsp;</b></div>
@@ -111,6 +112,10 @@
     <span class="read">Optional</span>
    </label>
    <button class="go" type="submit">Add task</button>
+   <div class="share" id="t-sharebox" hidden>
+    <label>Who can see<select id="t-share"></select></label>
+    <label id="t-trbox" hidden>Reminder rings for<select id="t-tr"><option value="0">Only me</option><option value="1">Me and my team</option></select></label>
+   </div>
    <div class="quick">
     <span>Date:</span>
     <button type="button" class="chip" data-q="0">Today</button>
@@ -138,6 +143,7 @@
     <button type="button" role="tab" data-f="upcoming" aria-selected="false">Upcoming <span id="n-upcoming">0</span></button>
     <button type="button" role="tab" data-f="all" aria-selected="true">All <span id="n-all">0</span></button>
     <button type="button" role="tab" data-f="done" aria-selected="false">Done <span id="n-done">0</span></button>
+    <button type="button" role="tab" data-f="team" aria-selected="false" id="tab-team" hidden>Team <span id="n-team">0</span></button>
    </div>
    <input id="q" type="search" placeholder="Search tasks" aria-label="Search tasks">
   </div>
@@ -159,6 +165,7 @@
     <button type="button" data-k="discussion" aria-pressed="false">Discussion <span id="nc-discussion">0</span></button>
     <button type="button" data-k="thought" aria-pressed="false">Thought <span id="nc-thought">0</span></button>
     <button type="button" data-k="imp" aria-pressed="false">Important <span id="nc-imp">0</span></button>
+    <button type="button" data-k="shared" aria-pressed="false" id="k-shared" hidden>Shared <span id="nc-shared">0</span></button>
    </div>
    <div class="nitems" id="nitems"></div>
   </div>
@@ -185,6 +192,8 @@
      <div><span>Day</span><b><span class="wl" id="m-wl"></span><span class="ws" id="m-ws"></span></b></div>
      <div><span>Time</span><b id="m-t"></b></div>
     </div>
+    <div class="nshare" id="n-sharebox" hidden><label>Who can see this note<select id="n-share"></select></label></div>
+    <p class="byline" id="n-by" hidden></p>
     <h2 class="nh">Key points</h2>
     <form id="n-pform" class="pform" autocomplete="off">
      <input id="n-point" type="text" maxlength="300" placeholder="Type a point and press Enter" aria-label="New point" enterkeyhint="enter">
@@ -200,10 +209,42 @@
  </div>
 </section>
 
+<section class="band main" id="v-team" data-v="team" hidden>
+ <div class="wrap teams">
+  <div class="tlist" id="tlist"></div>
+  <div class="tside">
+   <form class="tbox" id="tc-form" autocomplete="off" novalidate>
+    <h2>Create a team</h2>
+    <p class="sm">You get a team code to send to the people you want in your team.</p>
+    <label>Team name<input id="tc-name" type="text" maxlength="60" placeholder="For example Marketing team"></label>
+    <p class="aerr" id="tc-err" role="alert"></p>
+    <button type="submit" class="solid">Create team</button>
+   </form>
+   <form class="tbox" id="tj-form" autocomplete="off" novalidate>
+    <h2>Join a team</h2>
+    <p class="sm">Ask someone in the team for its team code.</p>
+    <label>Team code<input id="tj-code" type="text" maxlength="20" placeholder="KQ7MX-P4RAH" autocapitalize="characters" spellcheck="false"></label>
+    <p class="aerr" id="tj-err" role="alert"></p>
+    <button type="submit" class="solid">Join team</button>
+   </form>
+   <div class="tbox how">
+    <h2>How sharing works</h2>
+    <ul>
+     <li>When you add a task or write a note, choose <b>Who can see</b>: only you, or one of your teams.</li>
+     <li>For a shared task, choose who the reminder rings for: <b>only you</b>, or <b>you and your team</b>.</li>
+     <li>Team members can see what you share, but only you can change it.</li>
+     <li>Everything you don’t share stays private to you.</li>
+     <li>Team members see your name. If you haven’t added one, they see your email or mobile number. You can set your name under your account (top right).</li>
+    </ul>
+   </div>
+  </div>
+ </div>
+</section>
+
 <footer class="foot band">
  <div class="wrap">
   <div>
-   <p><b>How reminders work.</b> Reminders ring while this page is open in your browser, whether it is on screen or in a minimized tab: a chime plays and a large yellow reminder appears that you can snooze or mark done. When the browser is closed nothing rings, and reminders that pass while it is closed stay quiet; they show as “passed” in your list.</p>
+   <p><b>How reminders work.</b> Reminders ring while this page is open in your browser, whether it is on screen or in a minimized tab: a chime plays and a large yellow reminder appears that you can snooze or mark done. When the browser is closed nothing rings, and reminders that pass while it is closed stay quiet; they show as “passed” in your list. Team reminders ring the same way for each team member, while the page is open in their browser.</p>
   </div>
   <div class="fb">
    <button type="button" class="ghost" id="test">Test the chime</button>
@@ -221,6 +262,10 @@
    <label>Date<input id="e-date" type="date" required></label>
    <label><span class="tline">Reminder time <button type="button" class="lnk" id="e-clear">Clear</button></span><input id="e-time" type="time"></label>
   </div>
+  <div class="two" id="e-sharebox" hidden>
+   <label>Who can see<select id="e-share"></select></label>
+   <label id="e-trbox">Reminder rings for<select id="e-tr"><option value="0">Only me</option><option value="1">Me and my team</option></select></label>
+  </div>
   <label class="row"><input id="e-done" type="checkbox"> Done</label>
   <div class="acts">
    <button type="button" class="ghost danger" id="e-del">Delete</button>
@@ -234,6 +279,7 @@
  <div class="dlg">
   <p class="k"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span id="ring-k">Reminder</span></p>
   <p class="t" id="ring-t"></p>
+  <p class="from" id="ring-from" hidden></p>
   <div class="acts">
    <button type="button" class="solid" data-r="done">Mark done</button>
    <button type="button" data-r="5">Snooze 5 min</button>
@@ -260,6 +306,12 @@
  <div class="dlg">
   <h2 id="ac-h">Your account</h2>
   <p class="who"><b id="ac-name"></b><br><span id="ac-login"></span></p>
+  <form id="nmf" class="sect" novalidate>
+   <h3>Your name</h3>
+   <p class="sm">Your team members see this name next to what you share.</p>
+   <div class="pform"><input id="nm-in" type="text" maxlength="60" placeholder="Your name" aria-label="Your name"><button type="submit" class="solid">Save</button></div>
+   <p class="aerr" id="nm-err" role="alert"></p>
+  </form>
   <form id="pwf" class="sect" novalidate>
    <h3>Change password</h3>
    <label>Current password<input id="pw-cur" type="password" autocomplete="current-password" maxlength="200"></label>

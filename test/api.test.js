@@ -149,6 +149,111 @@ test('blocks requests from other websites', async () => {
   assert.equal((await a('GET', '/api/me')).json.user.login, ASHA);
 });
 
+test('teams: tasks and notes are shared only with team members', async () => {
+  const [x, y, z] = [client(), client(), client()];
+  for (const [c, n] of [[x, 'xena'], [y, 'yuri'], [z, 'zoe']]) {
+    assert.equal((await c('POST', '/api/signup', { login: `${n}.${RUN}@example.com`, via: 'email', password: 'team-pass-1', name: n })).status, 200);
+  }
+  assert.equal((await x('POST', '/api/teams', { name: '   ' })).status, 400);
+  const made = await x('POST', '/api/teams', { name: '  Marketing   team ' });
+  assert.equal(made.status, 200);
+  const team = made.json.teams[0];
+  assert.equal(team.name, 'Marketing team');
+  assert.equal(team.owner, true);
+  assert.match(team.code, /^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+
+  // joining needs the right code; it is forgiving about case and spaces
+  assert.equal((await y('POST', '/api/teams/join', { code: 'AAAAA-AAAAA' })).status, 404);
+  const joined = await y('POST', '/api/teams/join', { code: team.code.toLowerCase().replace('-', ' ') });
+  assert.equal(joined.status, 200);
+  assert.equal(joined.json.teams[0].members.length, 2);
+  assert.equal(joined.json.teams[0].owner, false);
+
+  // xena shares a task (with a team reminder) and a note, and keeps one task private
+  await x('PUT', '/api/tasks/s1', { text: 'Team standup', date: '2026-12-24', time: '10:00', team: team.id, tr: true, fired: true, snz: 5 });
+  await x('PUT', '/api/tasks/p1', { text: 'Private dentist', date: '2026-12-24', time: '11:00' });
+  await x('PUT', '/api/notes/sn1', { kind: 'meeting', title: 'Agenda', body: 'Budget\nHiring', checks: [1], team: team.id, points: [{ id: 'p1', t: 'Launch date' }] });
+  assert.equal((await x('GET', '/api/tasks')).json.items.find((t) => t.id === 's1').team, team.id);
+
+  // yuri sees exactly the shared ones, with who shared them; xena's own reminder state stays hers
+  const sy = (await y('GET', '/api/shared')).json;
+  assert.deepEqual(sy.tasks.map((t) => t.text), ['Team standup']);
+  assert.equal(sy.tasks[0].by, 'xena');
+  assert.equal(sy.tasks[0].tr, true);
+  assert.equal(sy.tasks[0].teamName, 'Marketing team');
+  assert.equal(sy.tasks[0].fired, undefined);
+  assert.equal(sy.tasks[0].snz, undefined);
+  assert.equal(sy.notes[0].title, 'Agenda');
+  assert.deepEqual(sy.notes[0].checks, [1]);
+  assert.equal(sy.notes[0].points[0].t, 'Launch date');
+
+  // zoe is not in the team: sees nothing, and cannot share into it
+  const sz = (await z('GET', '/api/shared')).json;
+  assert.deepEqual([sz.teams, sz.tasks, sz.notes], [[], [], []]);
+  assert.equal((await z('PUT', '/api/tasks/zz', { text: 'Sneaky', date: '2026-12-24', team: team.id })).json.team, '');
+  assert.equal((await y('GET', '/api/shared')).json.tasks.length, 1);
+  assert.equal((await z('POST', `/api/teams/${team.id}/leave`, {})).status, 404);
+
+  // only the owner can change the code or remove people
+  assert.equal((await y('POST', `/api/teams/${team.id}/code`, {})).status, 403);
+  assert.equal((await y('DELETE', `/api/teams/${team.id}/members/${team.members[0].uid}`, {})).status, 403);
+  assert.equal((await y('DELETE', `/api/teams/${team.id}`, {})).status, 403);
+
+  // each member keeps their own state of a team reminder (when it rang, snoozes)
+  assert.equal((await y('PUT', '/api/rstate/abc_s1', { at: 1, fired: true, snz: 0, extra: 'x' })).status, 200);
+  assert.deepEqual((await y('GET', '/api/rstate')).json.items, [{ id: 'abc_s1', at: 1, fired: true, snz: 0 }]);
+
+  // a new code replaces the old one
+  const fresh = (await x('POST', `/api/teams/${team.id}/code`, {})).json.teams[0].code;
+  assert.notEqual(fresh, team.code);
+  assert.equal((await z('POST', '/api/teams/join', { code: team.code })).status, 404);
+  assert.equal((await z('POST', '/api/teams/join', { code: fresh })).status, 200);
+  assert.equal((await z('GET', '/api/shared')).json.tasks.length, 1);
+
+  // the owner removes zoe: she stops seeing the team's items
+  const zid = (await x('GET', '/api/shared')).json.teams[0].members.find((m) => m.name === 'zoe').uid;
+  assert.equal((await x('DELETE', `/api/teams/${team.id}/members/${zid}`, {})).status, 200);
+  assert.deepEqual((await z('GET', '/api/shared')).json.tasks, []);
+
+  // making a task private again hides it from the team
+  await x('PUT', '/api/tasks/s1', { text: 'Team standup', date: '2026-12-24', time: '10:00', team: '', tr: true });
+  assert.deepEqual((await y('GET', '/api/shared')).json.tasks, []);
+
+  // yuri shares a note, then leaves the team: the note becomes private again
+  await y('PUT', '/api/notes/yn', { kind: 'thought', title: 'Idea', team: team.id });
+  assert.equal((await x('GET', '/api/shared')).json.notes.length, 1);
+  assert.equal((await y('POST', `/api/teams/${team.id}/leave`, {})).status, 200);
+  assert.equal((await x('GET', '/api/shared')).json.notes.length, 0);
+  assert.equal((await y('GET', '/api/notes')).json.items[0].team, '');
+
+  // the last person leaving deletes the team; their shared items become private
+  await x('POST', `/api/teams/${team.id}/leave`, {});
+  assert.deepEqual((await x('GET', '/api/shared')).json.teams, []);
+  assert.equal((await x('GET', '/api/notes')).json.items.find((n) => n.id === 'sn1').team, '');
+});
+
+test('teams: names show to teammates, and an owner who leaves passes the team on', async () => {
+  const [o, q] = [client(), client()];
+  await o('POST', '/api/signup', { login: `olga.${RUN}@example.com`, via: 'email', password: 'team-pass-1' });
+  await q('POST', '/api/signup', { login: `quinn.${RUN}@example.com`, via: 'email', password: 'team-pass-1' });
+  const t = (await o('POST', '/api/teams', { name: 'Family' })).json.teams[0];
+  assert.equal((await q('POST', '/api/teams/join', { code: t.code })).status, 200);
+  // with no name, teammates see the email; after adding a name they see the name
+  assert.equal((await q('GET', '/api/shared')).json.teams[0].members.find((m) => !m.you).name, `olga.${RUN}@example.com`);
+  assert.equal((await o('POST', '/api/profile', { name: '  Olga  ' })).json.user.name, 'Olga');
+  assert.equal((await q('GET', '/api/shared')).json.teams[0].members.find((m) => !m.you).name, 'Olga');
+  // olga leaves: quinn becomes the owner
+  await o('POST', `/api/teams/${t.id}/leave`, {});
+  const after = (await q('GET', '/api/shared')).json.teams[0];
+  assert.equal(after.owner, true);
+  assert.equal(after.members.length, 1);
+  // deleting an account takes the person out of their teams
+  await o('POST', '/api/teams/join', { code: after.code });
+  assert.equal((await q('GET', '/api/shared')).json.teams[0].members.length, 2);
+  assert.equal((await o('DELETE', '/api/account', { password: 'team-pass-1' })).status, 200);
+  assert.equal((await q('GET', '/api/shared')).json.teams[0].members.length, 1);
+});
+
 test('reset a forgotten password with the recovery code', async () => {
   const c = client();
   assert.equal((await c('POST', '/api/reset', { login: ASHA, via: 'email', code: 'AAAAA-AAAAA', password: 'brand-new-pass' })).status, 401);

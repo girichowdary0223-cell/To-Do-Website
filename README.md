@@ -8,8 +8,13 @@ see their tasks and notes, on any phone or laptop.
   on each task.
 - **Notes**: for meetings, discussions and your own thoughts. Each note has
   quick key points (mark one as important, or turn it into a to-do) and a
-  notes checklist: every line has its own tick box, Enter starts a new line,
-  and ticked lines are crossed out. Everything saves by itself.
+  notes checklist: every line has its own tick box and Enter starts a new
+  line. Everything saves by itself.
+- **Teams**: create a team and send its code to the people you want in it.
+  Each task and note can be **private** (only you) or **shared** with one of
+  your teams. For a shared task you choose who the reminder rings for: only
+  you, or you and your team. Team members can see what is shared with them,
+  but only the person who made it can change it.
 - **Reminders**: they ring while the site is open in a browser tab, whether
   the tab is on screen or minimized. When the browser is closed nothing rings,
   and a reminder whose time passed while it was closed stays quiet and shows
@@ -168,6 +173,11 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
   was closed do not ring later; the list shows them as "passed".
 - Phones pause pages that are not on screen to save battery. For a reminder
   to ring on a phone, keep the site open on screen or in a recent tab.
+- **Team reminders**: when a shared task's reminder is set to "Me and my
+  team", it also rings for each team member at that time, with the same rules
+  (only while the site is open in their browser). Each person can snooze or
+  dismiss it for themselves; only the person who made the task can mark it
+  done.
 
 ---
 
@@ -183,10 +193,11 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
 npm test
 ```
 
-This runs 12 automatic checks against a temporary database: sign-up and
+This runs 14 automatic checks against a temporary database: sign-up and
 login by email and by mobile number, wrong passwords, password reset with
 the recovery code, keeping each person's data separate, size limits, attack
-protection, rate limits and the ticks in the notes checklist. To run them against PostgreSQL, set
+protection, rate limits, the ticks in the notes checklist, and teams (only
+members see shared items, leaving or being removed makes them private again). To run them against PostgreSQL, set
 `DATABASE_URL` first.
 
 ## Files

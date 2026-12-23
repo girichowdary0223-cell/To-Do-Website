@@ -24,6 +24,7 @@ const ICON={
  flag:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4L17 12H5"/></svg>',
  todo:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 12.5l2.8 2.8L16.5 9"/></svg>',
  x:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+ team:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M14.5 14.6a4.5 4.5 0 0 1 6 4.4"/></svg>',
  sheet:'<svg viewBox="0 0 132 84" aria-hidden="true"><rect x="2" y="2" width="128" height="80" rx="10"/><path d="M2 22h128M36 2v80M64 2v80M92 2v80"/><path d="M12 36l5 5 9-10"/><path d="M44 38h12M72 38h12M100 38h20M44 58h12M72 58h12M100 58h14"/><rect x="11" y="52" width="14" height="14" rx="3"/></svg>'
 };
 
@@ -91,9 +92,10 @@ function cleanTask(x){
  if(!x||typeof x!=='object')return null;
  const id=String(x.id||'');
  if(!/^[A-Za-z0-9_-]{1,60}$/.test(id)||!okDate(x.date))return null;
- return{id,text:String(x.text||'').slice(0,500),date:x.date,time:/^\d{2}:\d{2}$/.test(x.time)?x.time:'',done:!!x.done,fired:!!x.fired,snz:Number(x.snz)||0,created:Number(x.created)||0};
+ return{id,text:String(x.text||'').slice(0,500),date:x.date,time:/^\d{2}:\d{2}$/.test(x.time)?x.time:'',done:!!x.done,fired:!!x.fired,snz:Number(x.snz)||0,created:Number(x.created)||0,team:teamId(x.team),tr:!!x.tr};
 }
-const taskBody=t=>({text:t.text,date:t.date,time:t.time,done:t.done,fired:t.fired,snz:t.snz,created:t.created});
+const teamId=v=>/^[A-Za-z0-9_-]{1,60}$/.test(String(v||''))?String(v):'';
+const taskBody=t=>({text:t.text,date:t.date,time:t.time,done:t.done,fired:t.fired,snz:t.snz,created:t.created,team:t.team||'',tr:!!(t.team&&t.tr)});
 const KINDS={meeting:'Meeting',discussion:'Discussion',thought:'Thought'};
 const KIND_IDS=Object.keys(KINDS);
 function cleanNote(x){
@@ -104,11 +106,70 @@ function cleanNote(x){
  const points=(Array.isArray(x.points)?x.points:[]).slice(0,150).filter(p=>p&&typeof p==='object').map(p=>({id:/^[a-z0-9]{1,16}$/.test(p.id)?p.id:pid(),t:String(p.t||'').slice(0,300),imp:!!p.imp,todo:!!p.todo,at:Number(p.at)||0}));
  const body=String(x.body||'').slice(0,30000),lc=body.split('\n').length;
  const checks=[...new Set((Array.isArray(x.checks)?x.checks:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lc))].sort((a,b)=>a-b);
- return{id,kind:KIND_IDS.includes(x.kind)?x.kind:'thought',title:String(x.title||'').slice(0,200),body,checks,points,imp:!!x.imp,created,updated:Number(x.updated)||created};
+ return{id,kind:KIND_IDS.includes(x.kind)?x.kind:'thought',title:String(x.title||'').slice(0,200),body,checks,points,imp:!!x.imp,created,updated:Number(x.updated)||created,team:teamId(x.team)};
 }
-const noteBody=n=>({kind:n.kind,title:n.title,body:n.body,checks:n.checks||[],points:n.points.map(p=>({id:p.id,t:p.t,imp:p.imp,todo:p.todo,at:p.at})),imp:n.imp,created:n.created,updated:n.updated});
+const noteBody=n=>({kind:n.kind,title:n.title,body:n.body,checks:n.checks||[],points:n.points.map(p=>({id:p.id,t:p.t,imp:p.imp,todo:p.todo,at:p.at})),imp:n.imp,created:n.created,updated:n.updated,team:n.team||''});
+// your own state of a team reminder someone else set (when it rang, a snooze)
+function cleanRstate(x){
+ if(!x||typeof x!=='object')return null;
+ const id=String(x.id||'');
+ if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))return null;
+ return{id,at:Number(x.at)||0,fired:!!x.fired,snz:Number(x.snz)||0};
+}
 const T=makeStore('tasks',cleanTask,taskBody);
 const N=makeStore('notes',cleanNote,noteBody);
+const R=makeStore('rstate',cleanRstate,r=>({at:r.at,fired:r.fired,snz:r.snz}));
+
+/* ---------- teams and what they share with you ---------- */
+// SH.tasks / SH.notes: items other members shared with your teams, keyed "owner:id". You can see them, not change them.
+const SH={teams:[],tasks:new Map(),notes:new Map()};
+const teamById=id=>id?SH.teams.find(t=>t.id===id):null;
+const sharedTeam=x=>x.inc?{name:x.teamName}:teamById(x.team); // the team an item is shared with, if any
+const taskByKey=k=>T.items.get(k)||SH.tasks.get(k);
+const noteByKey=k=>N.items.get(k)||SH.notes.get(k);
+async function loadShared(){
+ try{
+  const j=await api('GET','/api/shared');
+  SH.teams=Array.isArray(j.teams)?j.teams:[];
+  const tk=new Map(),nt=new Map();
+  const tag=(o,x)=>{o.inc=true;o.owner=String(x.owner||'');o.by=String(x.by||'Someone');o.teamName=String(x.teamName||'');o.key=o.owner+':'+o.id;return o};
+  (j.tasks||[]).forEach(x=>{const t=cleanTask(x);if(t&&x.owner){tag(t,x);tk.set(t.key,t)}});
+  (j.notes||[]).forEach(x=>{const n=cleanNote(x);if(n&&x.owner){tag(n,x);nt.set(n.key,n)}});
+  SH.tasks=tk;SH.notes=nt;shOk=true;
+  const now=Date.now();
+  tk.forEach(t=>{const b=t.time?at(t.date,t.time):0,s=seen.get(t.key);if(!s||s.base!==b)seen.set(t.key,{base:b,at:now})});
+  teamsChanged();renderNotes(true);setNet(true);
+ }catch(e){if(e.status===401)expired();else setNet(false)}
+}
+// Team reminders someone else set ring at the time they chose. Snoozing or dismissing
+// only changes it for you; that state lives in R, keyed by owner and task.
+const rKey=t=>(t.owner.replace(/-/g,'')+'_'+t.id).slice(0,60);
+const seen=new Map(); // when this page first saw each team reminder time, so old times found later stay quiet
+function incState(t){
+ const base=t.time?at(t.date,t.time):0,r=R.items.get(rKey(t));
+ if(r&&r.at===base)return{base,due:r.snz||base,fired:r.fired,snz:r.snz};
+ return{base,due:base,fired:false,snz:0};
+}
+function pruneR(){
+ if(!shOk)return;
+ const keep=new Set([...SH.tasks.values()].map(rKey));
+ [...R.items.keys()].forEach(k=>{if(!keep.has(k))R.drop(k)});
+}
+let shOk=false;
+function shareOpts(sel,val){
+ sel.innerHTML='<option value="">Only me (private)</option>'+SH.teams.map(t=>`<option value="${esc(t.id)}">Team: ${esc(t.name)}</option>`).join('');
+ sel.value=teamById(val)?val:'';
+}
+function teamsChanged(){
+ const has=SH.teams.length>0;
+ shareOpts($('#t-share'),$('#t-share').value);
+ $('#t-sharebox').hidden=!has;$('#t-trbox').hidden=!$('#t-share').value;
+ $('#tab-team').hidden=!has&&!SH.tasks.size;
+ if(filter==='team'&&$('#tab-team').hidden)filter='all';
+ $('#k-shared').hidden=!has&&!SH.notes.size;
+ if(nf==='shared'&&$('#k-shared').hidden)nf='all';
+ renderTeams();render();
+}
 
 /* ---------- log in / create account / reset ---------- */
 let mode='login';
@@ -193,6 +254,15 @@ function showAuth(msg){
 async function enter(user){
  me=user;
  $('#loading').hidden=true;$('#auth').hidden=true;$('#app').hidden=false;
+ paintMe(user);(user.name||(user.kind==='email'?user.login:'')).trim().charAt(0).toUpperCase();
+ T.reset();N.reset();R.reset();SH.teams=[];SH.tasks=new Map();SH.notes=new Map();teamsChanged();
+ show();lastMin='';tick();
+ await Promise.all([T.load(),N.load(),R.load(),loadShared()]);
+ pruneR();
+ if(view==='notes'&&!openId&&wide())openRecent();
+ alertsNote();
+}
+function paintMe(user){
  const first=(user.name||(user.kind==='email'?user.login:'')).trim().charAt(0).toUpperCase();
  if(first)$('#av').textContent=first;
  else $('#av').innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>';
@@ -200,24 +270,19 @@ async function enter(user){
  const how=user.kind==='phone'?'Mobile number':'Email';
  $('#ac-name').textContent=user.name||user.login;
  $('#ac-login').textContent=user.name?how+': '+user.login:'Logged in with this '+how.toLowerCase();
- T.reset();N.reset();
- show();lastMin='';tick();
- await Promise.all([T.load(),N.load()]);
- if(view==='notes'&&!openId&&wide())openRecent();
- alertsNote();
 }
 function leave(msg){
  me=null;
  stopRing();rq.length=0;
- T.reset();N.reset();
+ T.reset();N.reset();R.reset();SH.teams=[];SH.tasks=new Map();SH.notes=new Map();
  closeNote();
  $$('dialog[open]').forEach(d=>d.close());
  setMode('login');showAuth(msg);
 }
 function expired(){if(me)leave('Your session has ended. Please log in again.')}
 async function logout(){
- N.flushAll();T.flushAll();
- await Promise.all([N.settle(),T.settle()]);
+ N.flushAll();T.flushAll();R.flushAll();
+ await Promise.all([N.settle(),T.settle(),R.settle()]);
  try{await api('POST','/api/logout',{})}catch(e){}
  leave('');
  toast('You are logged out.');
@@ -225,7 +290,13 @@ async function logout(){
 
 /* ---------- account dialog ---------- */
 const acct=$('#acct');
-$('#me-btn').addEventListener('click',()=>{$('#pw-err').textContent='';$('#del-err').textContent='';acct.showModal()});
+$('#me-btn').addEventListener('click',()=>{$('#pw-err').textContent='';$('#del-err').textContent='';$('#nm-err').textContent='';$('#nm-in').value=me?me.name:'';acct.showModal()});
+$('#nmf').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const err=$('#nm-err');err.textContent='';
+ try{const j=await api('POST','/api/profile',{name:$('#nm-in').value});me=j.user;paintMe(me);toast(me.name?'Your name is saved.':'Your name is removed.');loadShared()}
+ catch(x){if(x.status===401&&x.message==='Please log in again.')return expired();err.textContent=x.message}
+});
 $('#ac-close').addEventListener('click',()=>acct.close());
 $('#ac-out').addEventListener('click',()=>{acct.close();logout()});
 $('#pwf').addEventListener('submit',async e=>{
@@ -247,24 +318,33 @@ $('#delf').addEventListener('submit',async e=>{
 /* ---------- to-do list ---------- */
 const rowsEl=$('#rows');
 let filter='all',term='';
-const FILTERS=['today','upcoming','all','done'];
-const match=(t,f,today)=>f==='today'?t.date===today:f==='upcoming'?(!t.done&&t.date>today):f==='done'?t.done:true;
+const FILTERS=['today','upcoming','all','done','team'];
+const match=(t,f,today)=>f==='today'?t.date===today:f==='upcoming'?(!t.done&&t.date>today):f==='done'?t.done:f==='team'?!!sharedTeam(t):true;
+// when a task's reminder rings for you: your own tasks, and team tasks whose owner chose "Me and my team"
+const dueFor=t=>t.inc?(t.tr?incState(t).due:0):dueAt(t);
 function row(t,p,now,today){
- const d=parse(t.date),due=dueAt(t),rep=p&&p.date===t.date,late=!t.done&&t.date<today;
+ const inc=!!t.inc,key=inc?t.key:t.id,team=sharedTeam(t);
+ const d=parse(t.date),due=inc?(t.time?incState(t).due:0):dueAt(t),rep=p&&p.date===t.date,late=!t.done&&t.date<today;
+ const snoozed=inc?due!==(t.time?at(t.date,t.time):0):!!t.snz;
  let r;
- if(!due)r='<button type="button" class="set" data-a="time">+ Reminder</button>';
+ if(!due)r=inc?'':'<button type="button" class="set" data-a="time">+ Reminder</button>';
  else{
   const past=due<=now;
-  r=`<button type="button" class="rem${t.done?'':past?' past':' on'}" data-a="time" aria-label="Change reminder">${ICON.bell}<span>${t.snz?'Snoozed to ':''}${tm(due)}</span>${!t.done&&past?'<small>· passed</small>':''}</button>`;
+  const who=team?`<span class="who">${t.tr?'Rings for '+(inc?'you and the team':'you and your team'):'Rings for '+(inc?esc(t.by)+' only':'you only')}</span>`:'';
+  const inner=`${ICON.bell}<span>${snoozed?'Snoozed to ':''}${tm(due)}</span>${!t.done&&past?'<small>· passed</small>':''}`;
+  r=(inc?`<span class="rem ro${t.done||!t.tr?'':past?' past':' on'}">${inner}</span>`
+   :`<button type="button" class="rem${t.done?'':past?' past':' on'}" data-a="time" aria-label="Change reminder">${inner}</button>`)+who;
  }
- return `<tr data-id="${t.id}" class="${rep?'rep':'first'}${t.done?' done':''}">
-<td class="c"><label class="chk"><input type="checkbox" data-a="done"${t.done?' checked':''} aria-label="Done"></label></td>
+ const badge=team?`<span class="tm">${ICON.team}${esc(team.name)}</span>`:'';
+ const by=inc?`<span class="by">From ${esc(t.by)} · only they can change it</span>`:'';
+ return `<tr data-id="${esc(key)}" class="${rep?'rep':'first'}${t.done?' done':''}${inc?' inc':''}">
+<td class="c"><label class="chk"><input type="checkbox" data-a="done"${t.done?' checked':''}${inc?' disabled':''} aria-label="${inc?'Done (only '+esc(t.by)+' can change this)':'Done'}"></label></td>
 <td class="y" data-l="Year">${d.getFullYear()}</td>
 <td class="d" data-l="Date">${DM.format(d)}</td>
 <td class="w" data-l="Day"><span class="wl">${WD.format(d)}</span><span class="ws">${WS.format(d)}</span>${t.date===today?'<em>Today</em>':''}</td>
-<td class="t"><span class="tx">${esc(t.text)}</span>${late?'<span class="late">Overdue</span>':''}</td>
+<td class="t"><span class="tx">${esc(t.text)}</span>${badge}${late?'<span class="late">Overdue</span>':''}${by}</td>
 <td class="r">${r}</td>
-<td class="a"><button type="button" class="ib" data-a="edit" aria-label="Edit task">${ICON.edit}</button><button type="button" class="ib" data-a="del" aria-label="Delete task">${ICON.del}</button></td>
+<td class="a">${inc?'':`<button type="button" class="ib" data-a="edit" aria-label="Edit task">${ICON.edit}</button><button type="button" class="ib" data-a="del" aria-label="Delete task">${ICON.del}</button>`}</td>
 </tr>`;
 }
 function empty(any){
@@ -272,12 +352,13 @@ function empty(any){
   :term?['No matches','No tasks contain “'+esc(term)+'”.']
   :filter==='today'?['Nothing for today','Pick today’s date above to add a task for today.']
   :filter==='upcoming'?['Nothing coming up','Tasks with a future date will show here.']
+  :filter==='team'?['Nothing shared yet','Tasks you or your team members share with a team show here.']
   :['Nothing finished yet','Tick a task’s box when it’s done and it moves here.'];
  return `<tr class="empty"><td colspan="7"><div class="em">${ICON.sheet}<p><b>${h}</b><br>${p}</p></div></td></tr>`;
 }
 function render(){
  if(!me)return;
- const now=Date.now(),today=ymd(new Date()),all=[...T.items.values()];
+ const now=Date.now(),today=ymd(new Date()),own=[...T.items.values()],all=own.concat([...SH.tasks.values()]);
  FILTERS.forEach(f=>{$('#n-'+f).textContent=all.filter(t=>match(t,f,today)).length});
  $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.f===filter)));
  const s=term.toLowerCase();
@@ -286,24 +367,24 @@ function render(){
  if(filter==='done')list.reverse();
  const ae=document.activeElement,tr=ae&&rowsEl.contains(ae)?ae.closest('tr'):null,fid=tr&&tr.dataset.id,fa=ae&&ae.dataset&&ae.dataset.a;
  rowsEl.innerHTML=list.length?list.map((t,i)=>row(t,list[i-1],now,today)).join(''):empty(all.length>0);
- if(fid&&fa){const el=rowsEl.querySelector('tr[data-id="'+fid+'"] [data-a="'+fa+'"]');if(el)el.focus()}
- header(now,today,all);
+ if(fid&&fa){const el=rowsEl.querySelector('tr[data-id="'+CSS.escape(fid)+'"] [data-a="'+fa+'"]');if(el)el.focus()}
+ header(now,today,own,all);
  sndNote();
 }
-function header(now,today,all){
+function header(now,today,own,all){
  const d=new Date(now);
  $('#h-y').textContent=d.getFullYear();
  $('#h-d').textContent=DM.format(d);
  $('#h-wl').textContent=WD.format(d);
  $('#h-ws').textContent=WS.format(d);
  $('#h-t').textContent=TM.format(d);
- const left=all.filter(t=>!t.done&&t.date===today).length;
+ const left=own.filter(t=>!t.done&&t.date===today).length;
  $('#h-left').textContent=left?left+' task'+(left>1?'s':'')+' left today':'Nothing left for today';
- const nx=all.filter(t=>!t.done&&dueAt(t)>now).sort((a,b)=>dueAt(a)-dueAt(b))[0];
+ const nx=all.filter(t=>!t.done&&dueFor(t)>now).sort((a,b)=>dueFor(a)-dueFor(b))[0];
  if(nx){
-  const n=new Date(dueAt(nx)),tmw=new Date(d);tmw.setDate(tmw.getDate()+1);
+  const n=new Date(dueFor(nx)),tmw=new Date(d);tmw.setDate(tmw.getDate()+1);
   const when=ymd(n)===today?'today':ymd(n)===ymd(tmw)?'tomorrow':WS.format(n)+' '+DM.format(n);
-  $('#h-next').textContent=tm(dueAt(nx))+' '+when+' — '+nx.text;
+  $('#h-next').textContent=tm(dueFor(nx))+' '+when+' — '+nx.text+(nx.inc?' (from '+nx.by+')':'');
  }else $('#h-next').textContent='none set';
 }
 T.onchange=()=>render();
@@ -312,8 +393,8 @@ const tDate=$('#t-date'),tText=$('#t-text'),tTime=$('#t-time');
 function readout(){$('#t-read').textContent=okDate(tDate.value)?parse(tDate.value).getFullYear()+' · '+WD.format(parse(tDate.value)):''}
 tDate.addEventListener('input',readout);
 tDate.addEventListener('change',readout);
-function newTask(text,date,time){
- const t={id:rid(),text:text.slice(0,500),date,time,done:false,fired:false,snz:0,created:Date.now()};
+function newTask(text,date,time,team,tr){
+ const t={id:rid(),text:text.slice(0,500),date,time,done:false,fired:false,snz:0,created:Date.now(),team:team||'',tr:!!(team&&tr)};
  const due=dueAt(t);
  if(due&&due<Date.now()-6e4)t.fired=true;
  return t;
@@ -323,14 +404,16 @@ $('#add').addEventListener('submit',e=>{
  const text=tText.value.trim(),date=tDate.value,time=tTime.value.slice(0,5);
  if(!text){tText.focus();toast('Type your task first.');return}
  if(!okDate(date)){tDate.focus();toast('Pick a date for this task.');return}
- const t=newTask(text,date,time);
+ const team=$('#t-share').value,t=newTask(text,date,time,team,$('#t-tr').value==='1');
  if(!match(t,filter,ymd(new Date())))filter='all';
  if(term&&!text.toLowerCase().includes(term.toLowerCase())){term='';$('#q').value=''}
  T.put(t);
  tText.value='';tTime.value='';tText.focus();
  const d=parse(date);
- toast('Added for '+WS.format(d)+' '+DM.format(d)+' '+d.getFullYear()+(time?(t.fired?' · that time has already passed':' · reminder at '+tm(dueAt(t))):''));
+ const tn=teamById(team);
+ toast('Added for '+WS.format(d)+' '+DM.format(d)+' '+d.getFullYear()+(time?(t.fired?' · that time has already passed':' · reminder at '+tm(dueAt(t))):'')+(tn?' · shared with '+tn.name:''));
 });
+$('#t-share').addEventListener('change',e=>{$('#t-trbox').hidden=!e.target.value});
 $('.quick').addEventListener('click',e=>{
  const b=e.target.closest('[data-q]');if(!b)return;
  const q=b.dataset.q;
@@ -371,6 +454,8 @@ function openEd(id,focus){
  const t=T.items.get(id);if(!t)return;
  edId=id;
  $('#e-text').value=t.text;$('#e-date').value=t.date;$('#e-time').value=t.time;$('#e-done').checked=t.done;
+ shareOpts($('#e-share'),t.team);$('#e-tr').value=t.tr?'1':'0';
+ $('#e-sharebox').hidden=!SH.teams.length;$('#e-trbox').hidden=!$('#e-share').value;
  ed.showModal();
  (focus==='time'?$('#e-time'):$('#e-text')).focus();
 }
@@ -380,10 +465,12 @@ $('#edf').addEventListener('submit',e=>{
  const text=$('#e-text').value.trim(),date=$('#e-date').value,time=$('#e-time').value.slice(0,5);
  if(!text){$('#e-text').focus();return}
  if(!okDate(date)){$('#e-date').focus();return}
- const n=Object.assign({},t,{text:text.slice(0,500),date,time,done:$('#e-done').checked});
+ const team=SH.teams.length?$('#e-share').value:(teamById(t.team)?t.team:'');
+ const n=Object.assign({},t,{text:text.slice(0,500),date,time,done:$('#e-done').checked,team,tr:!!team&&$('#e-tr').value==='1'});
  if(date!==t.date||time!==t.time){n.snz=0;n.fired=!!time&&at(date,time)<Date.now()-6e4}
  ed.close();T.put(n);
 });
+$('#e-share').addEventListener('change',e=>{$('#e-trbox').hidden=!e.target.value});
 $('#e-cancel').addEventListener('click',()=>ed.close());
 $('#e-clear').addEventListener('click',()=>{$('#e-time').value='';$('#e-time').focus()});
 $('#e-del').addEventListener('click',()=>{const id=edId;ed.close();removeTask(id)});
@@ -398,51 +485,62 @@ const nTicks=n=>{const cs=new Set(n.checks||[]);let all=0,done=0;n.body.split('\
 const nEmpty=n=>!n.title.trim()&&!n.body.trim()&&!n.points.some(p=>p.t.trim());
 const nFind=n=>(n.title+' '+n.body+' '+n.points.map(p=>p.t).join(' ')).toLowerCase();
 const wide=()=>matchMedia('(min-width:900px)').matches;
+const nKey=n=>n.inc?n.key:n.id;
 function nItem(n){
- const d=new Date(n.created),c=n.points.length,[td,ta]=nTicks(n);
- return `<button type="button" class="ni" data-nid="${n.id}" aria-current="${n.id===openId}">
+ const d=new Date(n.created),c=n.points.length,[td,ta]=nTicks(n),k=nKey(n),team=sharedTeam(n);
+ const share=n.inc?`<span class="kt team">From ${esc(n.by)} · ${esc(n.teamName)}</span>`:team?`<span class="kt team">Shared · ${esc(team.name)}</span>`:'';
+ return `<button type="button" class="ni" data-nid="${esc(k)}" aria-current="${k===openId}">
 <span class="nd"><span>${d.getFullYear()}</span><span>${DM.format(d)}</span><span>${WS.format(d)}</span><span>${tm(n.created)}</span></span>
 <span class="nt">${esc(nTitle(n))}</span>
 <span class="np">${esc(nPrev(n))}</span>
-<span class="nk"><span class="kt">${KINDS[n.kind]}</span>${nImp(n)?'<span class="kt imp">Important</span>':''}${c?`<span class="pc">${c} point${c>1?'s':''}</span>`:''}${td?`<span class="pc">${td} of ${ta} done</span>`:''}</span>
+<span class="nk"><span class="kt">${KINDS[n.kind]}</span>${share}${nImp(n)?'<span class="kt imp">Important</span>':''}${c?`<span class="pc">${c} point${c>1?'s':''}</span>`:''}${td?`<span class="pc">${td} of ${ta} done</span>`:''}</span>
 </button>`;
 }
 function renderNotes(remote){
- const all=[...N.items.values()].sort((a,b)=>b.created-a.created);
- const cnt={all:all.length,meeting:0,discussion:0,thought:0,imp:0};
- all.forEach(n=>{cnt[n.kind]++;if(nImp(n))cnt.imp++});
+ const all=[...N.items.values(),...SH.notes.values()].sort((a,b)=>b.created-a.created);
+ const cnt={all:all.length,meeting:0,discussion:0,thought:0,imp:0,shared:0};
+ all.forEach(n=>{cnt[n.kind]++;if(nImp(n))cnt.imp++;if(sharedTeam(n))cnt.shared++});
  Object.keys(cnt).forEach(k=>{$('#nc-'+k).textContent=cnt[k]});
  $$('#kinds button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===nf)));
  const s=nterm.toLowerCase();
- const list=all.filter(n=>(nf==='all'||(nf==='imp'?nImp(n):n.kind===nf))&&(!s||nFind(n).includes(s)));
+ const list=all.filter(n=>(nf==='all'||(nf==='imp'?nImp(n):nf==='shared'?!!sharedTeam(n):n.kind===nf))&&(!s||nFind(n).includes(s)));
  const ae=document.activeElement,fid=ae&&nList.contains(ae)?ae.dataset.nid:null;
  nList.innerHTML=list.length?list.map(nItem).join(''):`<p class="nempty">${!all.length?'No notes yet. Start a meeting note, a discussion or a thought with the buttons above.':s?'No notes contain “'+esc(nterm)+'”.':'No notes of this type yet.'}</p>`;
- if(fid){const el=nList.querySelector('[data-nid="'+fid+'"]');if(el)el.focus()}
+ if(fid){const el=nList.querySelector('[data-nid="'+CSS.escape(fid)+'"]');if(el)el.focus()}
  $('#h-notes').textContent=all.length?all.length+' note'+(all.length>1?'s':'')+(cnt.imp?' · '+cnt.imp+' important':''):'No notes yet';
- if(openId&&!N.items.has(openId)){closeNote();return}
+ if(openId&&!noteByKey(openId)){closeNote();return}
  if(remote&&openId&&!nEd.contains(document.activeElement))fillNote();
 }
 N.onchange=remote=>renderNotes(remote);
 function stamp(n){
- const u=new Date(n.updated);
- $('#n-saved').textContent='Saved automatically · last edited '+(ymd(u)===ymd(new Date())?'':DM.format(u)+' ')+tm(n.updated);
+ const u=new Date(n.updated),when=(ymd(u)===ymd(new Date())?'':DM.format(u)+' ')+tm(n.updated);
+ $('#n-saved').textContent=n.inc?'Last edited by '+n.by+' · '+when:'Saved automatically · last edited '+when;
 }
 function renderPoints(n){
+ const ro=!!n.inc;
+ pl.classList.toggle('ro',ro);
  pl.innerHTML=n.points.map(p=>`<li data-pid="${p.id}"${p.imp?' class="imp"':''}>
 <span class="pt">${p.at?tm(p.at):''}</span>
-<input class="ptx" type="text" maxlength="300" value="${esc(p.t)}" aria-label="Point">
-<button type="button" class="ib" data-pa="imp" aria-pressed="${p.imp}" aria-label="Important" title="Mark as important">${ICON.flag}</button>
+<input class="ptx" type="text" maxlength="300" value="${esc(p.t)}" aria-label="Point"${ro?' readonly':''}>
+${ro?'':`<button type="button" class="ib" data-pa="imp" aria-pressed="${p.imp}" aria-label="Important" title="Mark as important">${ICON.flag}</button>
 <button type="button" class="ib" data-pa="todo" aria-pressed="${p.todo}" aria-label="Add to to-do list" title="${p.todo?'Added to your to-do list':'Add to today’s to-do list'}">${ICON.todo}</button>
-<button type="button" class="ib" data-pa="del" aria-label="Remove point" title="Remove point">${ICON.x}</button>
+<button type="button" class="ib" data-pa="del" aria-label="Remove point" title="Remove point">${ICON.x}</button>`}
 </li>`).join('');
- $('#n-pempty').hidden=n.points.length>0;
+ $('#n-pempty').hidden=n.points.length>0||ro;
 }
 function fillNote(){
- const n=N.items.get(openId);if(!n)return;
+ const n=noteByKey(openId);if(!n)return;
+ const ro=!!n.inc;
  $('#ned-empty').hidden=true;$('#ned-body').hidden=false;
- $('#n-title').value=n.title;
- $$('input[name=nk]').forEach(r=>{r.checked=r.value===n.kind});
+ nEd.classList.toggle('ro',ro);
+ $('#n-title').value=n.title;$('#n-title').readOnly=ro;
+ $$('input[name=nk]').forEach(r=>{r.checked=r.value===n.kind;r.disabled=ro});
  $('#n-imp').setAttribute('aria-pressed',String(n.imp));
+ $('#n-imp').hidden=ro;$('#n-del').hidden=ro;$('#n-pform').hidden=ro;
+ $('#n-sharebox').hidden=ro||!SH.teams.length;
+ if(!ro)shareOpts($('#n-share'),n.team);
+ $('#n-by').hidden=!ro;
+ if(ro)$('#n-by').textContent='Shared by '+n.by+' with '+n.teamName+'. Only '+n.by+' can change this note.';
  const d=new Date(n.created);
  $('#m-y').textContent=d.getFullYear();$('#m-d').textContent=DM.format(d);
  $('#m-wl').textContent=WD.format(d);$('#m-ws').textContent=WS.format(d);$('#m-t').textContent=tm(n.created);
@@ -455,7 +553,7 @@ function openNote(id,focus){
  if(!wide())$('#v-notes').scrollIntoView({block:'start'});
  if(focus)$('#n-title').focus();
 }
-function openRecent(){const r=[...N.items.values()].sort((a,b)=>b.created-a.created)[0];if(r)openNote(r.id)}
+function openRecent(){const r=[...N.items.values(),...SH.notes.values()].sort((a,b)=>b.created-a.created)[0];if(r)openNote(nKey(r))}
 function closeNote(){
  openId=null;nWrap.classList.remove('open');
  $('#ned-body').hidden=true;$('#ned-empty').hidden=false;
@@ -475,15 +573,18 @@ $('#kinds').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if
 $('#nq').addEventListener('input',e=>{nterm=e.target.value.trim();renderNotes()});
 $('#n-back').addEventListener('click',()=>{N.flushAll();const id=openId;closeNote();dropIfEmpty(id);renderNotes();$('#v-notes').scrollIntoView({block:'start'})});
 $('#n-title').addEventListener('input',e=>edit(n=>{n.title=e.target.value.slice(0,200)},true));
+$('#n-share').addEventListener('change',e=>{const n=edit(n=>{n.team=e.target.value});if(n){renderNotes();const t=teamById(n.team);toast(t?'Shared with '+t.name:'Only you can see this note now')}});
 $('#n-title').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#n-point').focus()}});
 /* Notes checklist: one tick box per line. Enter starts a new line; Backspace at
    the start of a line joins it to the line above. Saved as plain text lines
    (body) plus the numbers of the ticked lines (checks). */
 const rowsOf=()=>[...nLines.children],taOf=r=>r.querySelector('.lt'),ckOf=r=>r.querySelector('input');
-function lineRow(t,done){
+function lineRow(t,done,ro){
  const r=document.createElement('div');r.className='ln';r.setAttribute('role','listitem');
  r.innerHTML='<label class="chk"><input type="checkbox"></label><textarea class="lt" rows="1" enterkeyhint="enter"></textarea>';
- taOf(r).value=t;ckOf(r).checked=!!done;tidyRow(r);return r;
+ taOf(r).value=t;ckOf(r).checked=!!done;
+ if(ro){taOf(r).readOnly=true;ckOf(r).disabled=true}
+ tidyRow(r);return r;
 }
 function tidyRow(r){
  const done=ckOf(r).checked,empty=!taOf(r).value.trim();
@@ -494,11 +595,11 @@ function growLine(ta){if(!ta.offsetParent)return;ta.style.height='auto';ta.style
 const growLines=()=>rowsOf().forEach(r=>growLine(taOf(r)));
 function relabel(){
  const rs=rowsOf();
- rs.forEach((r,i)=>{const ta=taOf(r);ta.setAttribute('aria-label','Line '+(i+1));ta.placeholder=rs.length===1&&i===0?'Type a line, press Enter for the next one. Tick the box when it’s done.':''});
+ rs.forEach((r,i)=>{const ta=taOf(r);ta.setAttribute('aria-label','Line '+(i+1));ta.placeholder=rs.length===1&&i===0&&!ta.readOnly?'Type a line, press Enter for the next one. Tick the box when it’s done.':''});
 }
 function renderLines(n){
  const cs=new Set(n.checks||[]);
- nLines.replaceChildren(...n.body.split('\n').map((t,i)=>lineRow(t,cs.has(i))));
+ nLines.replaceChildren(...n.body.split('\n').map((t,i)=>lineRow(t,cs.has(i),!!n.inc)));
  relabel();growLines();
 }
 let fullWarned=false;
@@ -536,7 +637,7 @@ nLines.addEventListener('change',e=>{
  tidyRow(e.target.closest('.ln'));saveLines(false);
 });
 nLines.addEventListener('keydown',e=>{
- const ta=e.target;if(!ta.classList.contains('lt')||e.isComposing)return;
+ const ta=e.target;if(!ta.classList.contains('lt')||e.isComposing||ta.readOnly)return;
  const r=ta.closest('.ln'),s=ta.selectionStart,en=ta.selectionEnd,len=ta.value.length;
  const prev=r.previousElementSibling,next=r.nextElementSibling,oneLine=ta.scrollHeight<=44;
  if(e.key==='Backspace'&&s===0&&en===0&&prev){e.preventDefault();joinRows(prev,r)}
@@ -593,14 +694,75 @@ pl.addEventListener('click',e=>{
  if(again)again.focus();else $('#n-point').focus();
 });
 
+/* ---------- team page ---------- */
+const tList=$('#tlist');
+function renderTeams(){
+ if(!me)return;
+ const n=SH.teams.length;
+ $('#h-team').textContent=n?'You are in '+n+' team'+(n>1?'s':''):'Share tasks and notes with your team';
+ if(!n){
+  tList.innerHTML=`<div class="tbox tempty">${ICON.team}<b>You are not in a team yet</b><p>Create a team and send its code to your team members, or join a team with a code someone sent you.</p></div>`;
+  return;
+ }
+ const nT=id=>[...T.items.values()].filter(t=>t.team===id).length+[...SH.tasks.values()].filter(t=>t.team===id).length;
+ const nN=id=>[...N.items.values()].filter(x=>x.team===id).length+[...SH.notes.values()].filter(x=>x.team===id).length;
+ tList.innerHTML=SH.teams.map(t=>`<div class="tbox tcard" data-tid="${esc(t.id)}">
+<div class="th"><h2>${esc(t.name)}</h2>${t.owner?'<span class="kt">You own this team</span>':''}</div>
+<div class="tcode"><span>Team code</span><b>${esc(t.code)}</b><button type="button" class="ghost" data-ta="copy">Copy code</button>${t.owner?'<button type="button" class="ghost" data-ta="code">New code</button>':''}</div>
+<p class="sm">Send this code to people you want in the team. ${nT(t.id)} shared task${nT(t.id)===1?'':'s'} · ${nN(t.id)} shared note${nN(t.id)===1?'':'s'}</p>
+<h3>Members (${t.members.length})</h3>
+<ul class="mem">${t.members.map(m=>`<li><span class="av s">${esc((m.name||'?').trim().charAt(0).toUpperCase()||'?')}</span><span class="mname">${esc(m.name)}${m.you?' <small>(you)</small>':''}${m.owner?' <span class="own">Owner</span>':''}</span>${t.owner&&!m.you?`<button type="button" class="lnk" data-ta="rm" data-uid="${esc(m.uid)}" data-name="${esc(m.name)}">Remove</button>`:''}</li>`).join('')}</ul>
+<div class="acts"><button type="button" class="ghost" data-ta="leave">Leave team</button>${t.owner?'<button type="button" class="ghost danger" data-ta="del">Delete team</button>':''}</div>
+</div>`).join('');
+}
+async function teamCall(method,url,body,msg){
+ try{
+  const j=await api(method,url,body||{});
+  if(j.teams){SH.teams=j.teams}
+  await Promise.all([T.load(),N.load()]);
+  await loadShared();
+  if(msg)toast(msg);
+  return j;
+ }catch(x){if(x.status===401&&x.message==='Please log in again.')expired();else toast(x.message);return null}
+}
+tList.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-ta]');if(!b)return;
+ const card=b.closest('[data-tid]'),id=card.dataset.tid,t=teamById(id);if(!t)return;
+ const a=b.dataset.ta,u='/api/teams/'+encodeURIComponent(id);
+ if(a==='copy'){
+  try{await navigator.clipboard.writeText(t.code);toast('Team code copied: '+t.code)}
+  catch(x){toast('Team code: '+t.code)}
+ }
+ else if(a==='code'){if(confirm('Make a new code for '+t.name+'? The old code stops working. People already in the team stay in it.'))teamCall('POST',u+'/code',{},'New team code made.')}
+ else if(a==='rm'){if(confirm('Remove '+b.dataset.name+' from '+t.name+'? What they shared with the team becomes private to them.'))teamCall('DELETE',u+'/members/'+encodeURIComponent(b.dataset.uid),{},b.dataset.name+' was removed.')}
+ else if(a==='leave'){if(confirm('Leave '+t.name+'? What you shared with this team becomes private, and you stop seeing what others shared.'))teamCall('POST',u+'/leave',{},'You left '+t.name+'.')}
+ else if(a==='del'){if(confirm('Delete '+t.name+' for everyone? Everything shared with it becomes private to the person who made it.'))teamCall('DELETE',u,{},t.name+' was deleted.')}
+});
+$('#tc-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const err=$('#tc-err'),name=$('#tc-name').value.trim();err.textContent='';
+ if(!name){err.textContent='Give your team a name.';$('#tc-name').focus();return}
+ try{const j=await api('POST','/api/teams',{name});SH.teams=j.teams;$('#tc-name').value='';await loadShared();const t=teamById(j.team);toast('Team created. Send its code '+(t?t.code:'')+' to your team members.')}
+ catch(x){if(x.status===401&&x.message==='Please log in again.')return expired();err.textContent=x.message}
+});
+$('#tj-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const err=$('#tj-err'),code=$('#tj-code').value.trim();err.textContent='';
+ if(!code){err.textContent='Enter the team code.';$('#tj-code').focus();return}
+ try{const j=await api('POST','/api/teams/join',{code});SH.teams=j.teams;$('#tj-code').value='';await loadShared();toast('You joined '+j.name+'.')}
+ catch(x){if(x.status===401&&x.message==='Please log in again.')return expired();err.textContent=x.message}
+});
+
 /* ---------- pages ---------- */
 let view='todo';
+const VIEWS={todo:['My to-do list','To-do list'],notes:['My notes','Notes'],team:['My teams','Teams']};
 function show(){
- view=location.hash==='#notes'?'notes':'todo';
+ view=location.hash==='#notes'?'notes':location.hash==='#team'?'team':'todo';
  $$('[data-v]').forEach(el=>{el.hidden=el.dataset.v!==view});
  $$('[data-nav]').forEach(a=>{if(a.dataset.nav===view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
- $('#h1').textContent=view==='notes'?'My notes':'My to-do list';
- document.title=(view==='notes'?'Notes':'To-do list')+' · Planner';
+ $('#h1').textContent=VIEWS[view][0];
+ document.title=VIEWS[view][1]+' · Planner';
+ if(view==='team')renderTeams();
  if(view==='notes'){if(!openId&&wide())openRecent();renderNotes();if(openId)growLines()}
  else if(openId){N.flushAll();const id=openId,n=N.items.get(id);if(n&&nEmpty(n)){closeNote();dropIfEmpty(id)}}
 }
@@ -609,7 +771,7 @@ addEventListener('hashchange',()=>{if(me){show();window.scrollTo(0,0)}});
 /* ---------- reminders ---------- */
 let ac=null;
 function sndNote(){
- const need=!!me&&!(ac&&ac.state==='running')&&[...T.items.values()].some(t=>!t.done&&dueAt(t)>Date.now());
+ const now=Date.now(),need=!!me&&!(ac&&ac.state==='running')&&([...T.items.values()].some(t=>!t.done&&dueAt(t)>now)||[...SH.tasks.values()].some(t=>!t.done&&dueFor(t)>now));
  $('#snd').hidden=!need;
 }
 function unlock(){
@@ -640,9 +802,10 @@ $('#alrt-btn').addEventListener('click',()=>{
 });
 async function notify(t){
  if(!(canNote&&Notification.permission==='granted'))return;
- const opts={body:t.text,tag:'task-'+t.id,requireInteraction:true,icon:'/icon-192.png',badge:'/icon-192.png'};
- try{if(swReg){await swReg.showNotification('Reminder',opts);return}}catch(e){}
- try{const n=new Notification('Reminder',opts);n.onclick=()=>{window.focus();n.close()}}catch(e){}
+ const title=t.inc?'Team reminder from '+t.by:'Reminder';
+ const opts={body:t.text,tag:'task-'+(t.inc?t.key:t.id),requireInteraction:true,icon:'/icon-192.png',badge:'/icon-192.png'};
+ try{if(swReg){await swReg.showNotification(title,opts);return}}catch(e){}
+ try{const n=new Notification(title,opts);n.onclick=()=>{window.focus();n.close()}}catch(e){}
 }
 function closeNotes(id){try{if(swReg)swReg.getNotifications({tag:'task-'+id}).then(ns=>ns.forEach(n=>n.close()),()=>{})}catch(e){}}
 $('#test').addEventListener('click',()=>{unlock();setTimeout(()=>{if(ac&&ac.state==='running'){chime();toast('That is the reminder chime.')}else toast('Sound is blocked in this browser; reminders will still pop up on screen.')},150)});
@@ -651,11 +814,14 @@ const rg=$('#ring'),rq=[];
 let chimeAt=Infinity,chimeN=0;
 function ring(id){if(!rq.includes(id))rq.push(id);if(!rg.open)showRing();else $('#ring-more').textContent=(rq.length-1)+' more waiting'}
 function showRing(){
- while(rq.length&&!T.items.get(rq[0]))rq.shift();
+ while(rq.length&&!taskByKey(rq[0]))rq.shift();
  if(!rq.length){stopRing();return}
- const t=T.items.get(rq[0]),d=parse(t.date);
+ const t=taskByKey(rq[0]),d=parse(t.date),team=sharedTeam(t);
  $('#ring-t').textContent=t.text;
- $('#ring-k').textContent='Reminder · '+tm(dueAt(t))+' · '+WD.format(d)+' '+DM.format(d)+' '+d.getFullYear();
+ $('#ring-k').textContent=(t.inc?'Team reminder · ':'Reminder · ')+tm(dueFor(t))+' · '+WD.format(d)+' '+DM.format(d)+' '+d.getFullYear();
+ $('#ring-from').hidden=!team;
+ $('#ring-from').textContent=t.inc?'From '+t.by+' · '+t.teamName:team?'Also ringing for your team · '+team.name:'';
+ rg.querySelector('[data-r="done"]').hidden=!!t.inc;
  $('#ring-more').textContent=rq.length>1?(rq.length-1)+' more waiting':'';
  if(!rg.open)rg.showModal();
  document.title='Reminder: '+t.text;
@@ -668,11 +834,14 @@ function soundTick(){
  chime();chimeN++;
  chimeAt=chimeN>=40?Infinity:Date.now()+(chimeN<15?3000:60000);
 }
-function stopRing(){chimeAt=Infinity;if(rg.open)rg.close();if(me)document.title=(view==='notes'?'Notes':'To-do list')+' · Planner'}
+function stopRing(){chimeAt=Infinity;if(rg.open)rg.close();if(me)document.title=VIEWS[view][1]+' · Planner'}
 function ringAct(a){
- const id=rq.shift(),t=T.items.get(id);
+ const id=rq.shift(),t=taskByKey(id);
  closeNotes(id);
- if(t&&a==='done'){T.put(Object.assign({},t,{done:true}));toast('Marked done')}
+ if(t&&t.inc){
+  if(a!=='x'&&a!=='done'){const s=Date.now()+Number(a)*6e4;R.put({id:rKey(t),at:incState(t).base,fired:false,snz:s});render();toast('Snoozed until '+tm(s))}
+ }
+ else if(t&&a==='done'){T.put(Object.assign({},t,{done:true}));toast('Marked done')}
  else if(t&&a!=='x'){const s=Date.now()+Number(a)*6e4;T.put(Object.assign({},t,{snz:s,fired:false}));toast('Snoozed until '+tm(s))}
  if(rq.length)showRing();else stopRing();
 }
@@ -687,6 +856,16 @@ function check(){
   if(!due||due>now||due<bootAt-6e4||now-due>864e5)continue;
   T.put(Object.assign({},t,{fired:true}));
   ring(t.id);
+ }
+ // team reminders set by someone else for "me and my team"
+ for(const t of [...SH.tasks.values()]){
+  if(t.done||!t.tr||!t.time)continue;
+  const st=incState(t);
+  if(st.fired)continue;
+  const s=seen.get(t.key),from=Math.max(bootAt,s&&s.base===st.base?s.at:0);
+  if(!st.due||st.due>now||(!st.snz&&st.due<from-6e4)||now-st.due>864e5)continue;
+  R.put({id:rKey(t),at:st.base,fired:true,snz:st.snz});
+  ring(t.key);
  }
 }
 let lastMin='';
@@ -704,13 +883,20 @@ try{
 }catch(e){wk=null}
 setInterval(()=>{if(!wk)tick()},1000);
 // pick up changes made on your other devices
-setInterval(()=>{if(me&&!document.hidden){T.load();N.load()}},60000);
+// team reminders are checked every 30 seconds even in a minimized tab, so they ring on time
+let polls=0;
+setInterval(()=>{
+ if(!me)return;
+ polls++;
+ if(!document.hidden&&polls%2===0){T.load();N.load()}
+ if(!document.hidden||SH.teams.length)loadShared();
+},30000);
 document.addEventListener('visibilitychange',()=>{
  if(!me)return;
  if(document.hidden)N.flushAll();
- else{tick();T.load();N.load()}
+ else{tick();T.load();N.load();loadShared()}
 });
-addEventListener('pagehide',()=>{if(me){N.flushAll();T.flushAll()}});
+addEventListener('pagehide',()=>{if(me){N.flushAll();T.flushAll();R.flushAll()}});
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown',e=>{

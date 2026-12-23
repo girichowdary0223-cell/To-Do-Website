@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, isUniqueError } = require('./lib/db');
 const auth = require('./lib/auth');
-const { LIMITS, cleanTask, cleanNote } = require('./lib/validate');
+const { LIMITS, cleanTask, cleanNote, cleanRstate } = require('./lib/validate');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC = path.join(__dirname, 'public');
@@ -91,6 +91,84 @@ function checkPassword(pw) {
 }
 
 const TOO_MANY = 'Too many attempts. Please wait 15 minutes and try again.';
+
+/* ---------- teams ---------- */
+const MAX_TEAMS = 20;     // teams one person can be in
+const MAX_MEMBERS = 100;  // people in one team
+const cleanName = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+const showCode = (c) => c.slice(0, 5) + '-' + c.slice(5);
+const ID_PART = '([A-Za-z0-9_-]{1,60})';
+
+async function isMember(teamId, userId) {
+  return !!(await db.get('SELECT 1 AS x FROM team_members WHERE team_id = ? AND user_id = ?', [teamId, userId]));
+}
+
+async function newTeamCode() {
+  for (let i = 0; i < 8; i++) {
+    const c = auth.normCode(auth.newRecoveryCode());
+    if (!(await db.get('SELECT 1 AS x FROM teams WHERE code = ?', [c]))) return c;
+  }
+  throw new Error('Could not make a team code');
+}
+
+// The teams someone is in, with each team's members.
+async function teamsFor(uid) {
+  const teams = await db.all(
+    `SELECT t.id, t.name, t.code, t.owner_id FROM teams t
+     JOIN team_members m ON m.team_id = t.id WHERE m.user_id = ? ORDER BY t.created_at`, [uid]);
+  if (!teams.length) return [];
+  const members = await db.all(
+    `SELECT m.team_id, m.user_id, u.name, u.login_display FROM team_members m
+     JOIN users u ON u.id = m.user_id
+     WHERE m.team_id IN (SELECT team_id FROM team_members WHERE user_id = ?) ORDER BY m.joined_at`, [uid]);
+  return teams.map((t) => ({
+    id: t.id,
+    name: t.name,
+    code: showCode(t.code),
+    owner: t.owner_id === uid,
+    members: members.filter((m) => m.team_id === t.id).map((m) => ({
+      uid: m.user_id, name: m.name || m.login_display, you: m.user_id === uid, owner: m.user_id === t.owner_id
+    }))
+  }));
+}
+
+// Tasks and notes that other members shared with the person's teams.
+async function sharedWith(uid) {
+  const rows = await db.all(
+    `SELECT i.user_id, i.coll, i.id, i.data, i.team_id, u.name, u.login_display, t.name AS team_name
+     FROM items i
+     JOIN team_members mo ON mo.team_id = i.team_id AND mo.user_id = i.user_id
+     JOIN team_members mv ON mv.team_id = i.team_id AND mv.user_id = ?
+     JOIN users u ON u.id = i.user_id
+     JOIN teams t ON t.id = i.team_id
+     WHERE i.team_id IS NOT NULL AND i.user_id <> ? AND i.coll IN ('tasks', 'notes')`, [uid, uid]);
+  const out = { tasks: [], notes: [] };
+  for (const r of rows) {
+    const x = Object.assign(JSON.parse(r.data), {
+      id: r.id, team: r.team_id, teamName: r.team_name, owner: r.user_id, by: r.name || r.login_display
+    });
+    delete x.fired; delete x.snz; // the owner's own reminder state stays private
+    out[r.coll].push(x);
+  }
+  return out;
+}
+
+async function deleteTeam(teamId) {
+  await db.run('UPDATE items SET team_id = NULL WHERE team_id = ?', [teamId]);
+  await db.run('DELETE FROM team_members WHERE team_id = ?', [teamId]);
+  await db.run('DELETE FROM teams WHERE id = ?', [teamId]);
+}
+
+// Someone leaves (or is removed): their items stop being shared with that team.
+async function leaveTeam(teamId, uid) {
+  const t = await db.get('SELECT owner_id FROM teams WHERE id = ?', [teamId]);
+  if (!t) return;
+  await db.run('DELETE FROM team_members WHERE team_id = ? AND user_id = ?', [teamId, uid]);
+  await db.run('UPDATE items SET team_id = NULL WHERE team_id = ? AND user_id = ?', [teamId, uid]);
+  const next = await db.get('SELECT user_id FROM team_members WHERE team_id = ? ORDER BY joined_at LIMIT 1', [teamId]);
+  if (!next) await deleteTeam(teamId);
+  else if (t.owner_id === uid) await db.run('UPDATE teams SET owner_id = ? WHERE id = ?', [next.user_id, teamId]);
+}
 
 /* ---------- API ---------- */
 let db;
@@ -211,6 +289,7 @@ async function api(req, res, p) {
     const b = await readBody(req, 4096);
     if (!auth.limit.hit('pw:' + u.id, 10)) return fail(res, 429, TOO_MANY);
     if (!(await auth.verify(String(b.password || ''), u.pass_hash))) return fail(res, 401, 'That password is not right.');
+    for (const t of await db.all('SELECT team_id FROM team_members WHERE user_id = ?', [u.id])) await leaveTeam(t.team_id, u.id);
     await db.run('DELETE FROM items WHERE user_id = ?', [u.id]);
     await db.run('DELETE FROM sessions WHERE user_id = ?', [u.id]);
     await db.run('DELETE FROM users WHERE id = ?', [u.id]);
@@ -218,21 +297,96 @@ async function api(req, res, p) {
     return send(res, 200, { ok: true });
   }
 
-  const route = p.match(/^\/api\/(tasks|notes)(?:\/([A-Za-z0-9_-]{1,60}))?$/);
+  if (p === '/api/profile' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    const name = cleanName(b.name, 60);
+    await db.run('UPDATE users SET name = ? WHERE id = ?', [name, u.id]);
+    return send(res, 200, { user: publicUser(Object.assign({}, u, { name })) });
+  }
+
+  if (p === '/api/shared' && m === 'GET') {
+    const s = await sharedWith(u.id);
+    return send(res, 200, { teams: await teamsFor(u.id), tasks: s.tasks, notes: s.notes });
+  }
+
+  if (p === '/api/teams' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    if (!auth.limit.hit('team-new:' + u.id, 20)) return fail(res, 429, TOO_MANY);
+    const name = cleanName(b.name, 60);
+    if (!name) return fail(res, 400, 'Give your team a name.');
+    const n = await db.get('SELECT COUNT(*) AS n FROM team_members WHERE user_id = ?', [u.id]);
+    if (Number(n.n) >= MAX_TEAMS) return fail(res, 400, `You can be in up to ${MAX_TEAMS} teams. Leave one first.`);
+    const id = crypto.randomUUID(), now = Date.now();
+    await db.run('INSERT INTO teams (id, name, code, owner_id, created_at) VALUES (?, ?, ?, ?, ?)', [id, name, await newTeamCode(), u.id, now]);
+    await db.run('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?)', [id, u.id, now]);
+    return send(res, 200, { teams: await teamsFor(u.id), team: id });
+  }
+
+  if (p === '/api/teams/join' && m === 'POST') {
+    const b = await readBody(req, 1024);
+    if (!auth.limit.hit('join:' + u.id, 20) || !auth.limit.hit('join-ip:' + ip, 60)) return fail(res, 429, TOO_MANY);
+    const code = auth.normCode(b.code);
+    if (code.length !== 10) return fail(res, 400, 'Enter the 10-character team code, for example KQ7MX-P4RAH.');
+    const t = await db.get('SELECT id, name FROM teams WHERE code = ?', [code]);
+    if (!t) return fail(res, 404, 'No team has that code. Check it with your teammate.');
+    if (!(await isMember(t.id, u.id))) {
+      const mine = await db.get('SELECT COUNT(*) AS n FROM team_members WHERE user_id = ?', [u.id]);
+      if (Number(mine.n) >= MAX_TEAMS) return fail(res, 400, `You can be in up to ${MAX_TEAMS} teams. Leave one first.`);
+      const size = await db.get('SELECT COUNT(*) AS n FROM team_members WHERE team_id = ?', [t.id]);
+      if (Number(size.n) >= MAX_MEMBERS) return fail(res, 400, `This team is full (${MAX_MEMBERS} people).`);
+      await db.run('INSERT INTO team_members (team_id, user_id, joined_at) VALUES (?, ?, ?) ON CONFLICT (team_id, user_id) DO NOTHING', [t.id, u.id, Date.now()]);
+    }
+    return send(res, 200, { teams: await teamsFor(u.id), team: t.id, name: t.name });
+  }
+
+  const tAct = p.match(new RegExp('^/api/teams/' + ID_PART + '(?:/(leave|code)|/members/' + ID_PART + ')?$'));
+  if (tAct) {
+    const [, teamId, act, memberId] = tAct;
+    await readBody(req, 1024);
+    const t = await db.get('SELECT owner_id FROM teams WHERE id = ?', [teamId]);
+    if (!t || !(await isMember(teamId, u.id))) return fail(res, 404, 'That team was not found. It may have been deleted.');
+    const owner = t.owner_id === u.id;
+    const done = async () => send(res, 200, { teams: await teamsFor(u.id) });
+    if (act === 'leave' && m === 'POST') { await leaveTeam(teamId, u.id); return done(); }
+    if (!owner) return fail(res, 403, 'Only the team owner can do that.');
+    if (act === 'code' && m === 'POST') {
+      await db.run('UPDATE teams SET code = ? WHERE id = ?', [await newTeamCode(), teamId]);
+      return done();
+    }
+    if (memberId && m === 'DELETE') {
+      if (memberId === u.id) return fail(res, 400, 'Use Leave team to leave your own team.');
+      if (await isMember(teamId, memberId)) await leaveTeam(teamId, memberId);
+      return done();
+    }
+    if (!act && !memberId && m === 'DELETE') { await deleteTeam(teamId); return done(); }
+    return fail(res, 405, 'Not allowed.');
+  }
+
+  const route = p.match(/^\/api\/(tasks|notes|rstate)(?:\/([A-Za-z0-9_-]{1,60}))?$/);
   if (!route) return fail(res, 404, 'Not found.');
   const coll = route[1];
   const itemId = route[2];
+  const shareable = coll !== 'rstate';
 
   if (!itemId && m === 'GET') {
-    const rows = await db.all('SELECT id, data FROM items WHERE user_id = ? AND coll = ?', [u.id, coll]);
-    return send(res, 200, { items: rows.map((r) => Object.assign(JSON.parse(r.data), { id: r.id })) });
+    const rows = await db.all('SELECT id, data, team_id FROM items WHERE user_id = ? AND coll = ?', [u.id, coll]);
+    return send(res, 200, {
+      items: rows.map((r) => Object.assign(JSON.parse(r.data), { id: r.id }, shareable ? { team: r.team_id || '' } : {}))
+    });
   }
 
   if (itemId && m === 'PUT') {
-    const b = await readBody(req, coll === 'notes' ? LIMITS.noteBytes : LIMITS.taskBytes);
-    const item = (coll === 'notes' ? cleanNote : cleanTask)(Object.assign({}, b, { id: itemId }));
+    const b = await readBody(req, coll === 'notes' ? LIMITS.noteBytes : coll === 'rstate' ? LIMITS.rstateBytes : LIMITS.taskBytes);
+    const clean = coll === 'notes' ? cleanNote : coll === 'rstate' ? cleanRstate : cleanTask;
+    const item = clean(Object.assign({}, b, { id: itemId }));
     if (!item) return fail(res, 400, 'That item could not be saved.');
     delete item.id;
+    // Only share with a team the person is still in; otherwise keep it private.
+    let teamId = null;
+    if (shareable) {
+      if (item.team && (await isMember(item.team, u.id))) teamId = item.team;
+      item.team = teamId || '';
+    }
     const exists = await db.get('SELECT 1 AS x FROM items WHERE user_id = ? AND coll = ? AND id = ?', [u.id, coll, itemId]);
     if (!exists) {
       const c = await db.get('SELECT COUNT(*) AS n FROM items WHERE user_id = ? AND coll = ?', [u.id, coll]);
@@ -243,10 +397,10 @@ async function api(req, res, p) {
       }
     }
     await db.run(
-      `INSERT INTO items (user_id, coll, id, data, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (user_id, coll, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-      [u.id, coll, itemId, JSON.stringify(item), Date.now()]);
-    return send(res, 200, { ok: true });
+      `INSERT INTO items (user_id, coll, id, data, updated_at, team_id) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, coll, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, team_id = excluded.team_id`,
+      [u.id, coll, itemId, JSON.stringify(item), Date.now(), teamId]);
+    return send(res, 200, { ok: true, team: teamId || '' });
   }
 
   if (itemId && m === 'DELETE') {
