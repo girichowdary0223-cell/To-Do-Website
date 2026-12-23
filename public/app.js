@@ -102,9 +102,11 @@ function cleanNote(x){
  if(!/^[A-Za-z0-9_-]{1,60}$/.test(id))return null;
  const created=Number(x.created)||Date.now();
  const points=(Array.isArray(x.points)?x.points:[]).slice(0,150).filter(p=>p&&typeof p==='object').map(p=>({id:/^[a-z0-9]{1,16}$/.test(p.id)?p.id:pid(),t:String(p.t||'').slice(0,300),imp:!!p.imp,todo:!!p.todo,at:Number(p.at)||0}));
- return{id,kind:KIND_IDS.includes(x.kind)?x.kind:'thought',title:String(x.title||'').slice(0,200),body:String(x.body||'').slice(0,30000),points,imp:!!x.imp,created,updated:Number(x.updated)||created};
+ const body=String(x.body||'').slice(0,30000),lc=body.split('\n').length;
+ const checks=[...new Set((Array.isArray(x.checks)?x.checks:[]).filter(i=>Number.isInteger(i)&&i>=0&&i<lc))].sort((a,b)=>a-b);
+ return{id,kind:KIND_IDS.includes(x.kind)?x.kind:'thought',title:String(x.title||'').slice(0,200),body,checks,points,imp:!!x.imp,created,updated:Number(x.updated)||created};
 }
-const noteBody=n=>({kind:n.kind,title:n.title,body:n.body,points:n.points.map(p=>({id:p.id,t:p.t,imp:p.imp,todo:p.todo,at:p.at})),imp:n.imp,created:n.created,updated:n.updated});
+const noteBody=n=>({kind:n.kind,title:n.title,body:n.body,checks:n.checks||[],points:n.points.map(p=>({id:p.id,t:p.t,imp:p.imp,todo:p.todo,at:p.at})),imp:n.imp,created:n.created,updated:n.updated});
 const T=makeStore('tasks',cleanTask,taskBody);
 const N=makeStore('notes',cleanNote,noteBody);
 
@@ -387,21 +389,22 @@ $('#e-clear').addEventListener('click',()=>{$('#e-time').value='';$('#e-time').f
 $('#e-del').addEventListener('click',()=>{const id=edId;ed.close();removeTask(id)});
 
 /* ---------- notes ---------- */
-const nWrap=$('#notes-wrap'),nList=$('#nitems'),nEd=$('#ned'),pl=$('#n-points'),nBody=$('#n-body');
+const nWrap=$('#notes-wrap'),nList=$('#nitems'),nEd=$('#ned'),pl=$('#n-points'),nLines=$('#n-lines');
 let nf='all',nterm='',openId=null;
 const nTitle=n=>n.title.trim()||(n.kind==='thought'?'Untitled thought':'Untitled '+KINDS[n.kind].toLowerCase()+' note');
 const nPrev=n=>{const p=n.points.find(p=>p.t.trim());return(n.body.trim()||(p?p.t:'')).slice(0,160)};
 const nImp=n=>n.imp||n.points.some(p=>p.imp);
+const nTicks=n=>{const cs=new Set(n.checks||[]);let all=0,done=0;n.body.split('\n').forEach((l,i)=>{if(l.trim()){all++;if(cs.has(i))done++}});return[done,all]};
 const nEmpty=n=>!n.title.trim()&&!n.body.trim()&&!n.points.some(p=>p.t.trim());
 const nFind=n=>(n.title+' '+n.body+' '+n.points.map(p=>p.t).join(' ')).toLowerCase();
 const wide=()=>matchMedia('(min-width:900px)').matches;
 function nItem(n){
- const d=new Date(n.created),c=n.points.length;
+ const d=new Date(n.created),c=n.points.length,[td,ta]=nTicks(n);
  return `<button type="button" class="ni" data-nid="${n.id}" aria-current="${n.id===openId}">
 <span class="nd"><span>${d.getFullYear()}</span><span>${DM.format(d)}</span><span>${WS.format(d)}</span><span>${tm(n.created)}</span></span>
 <span class="nt">${esc(nTitle(n))}</span>
 <span class="np">${esc(nPrev(n))}</span>
-<span class="nk"><span class="kt">${KINDS[n.kind]}</span>${nImp(n)?'<span class="kt imp">Important</span>':''}${c?`<span class="pc">${c} point${c>1?'s':''}</span>`:''}</span>
+<span class="nk"><span class="kt">${KINDS[n.kind]}</span>${nImp(n)?'<span class="kt imp">Important</span>':''}${c?`<span class="pc">${c} point${c>1?'s':''}</span>`:''}${td?`<span class="pc">${td} of ${ta} done</span>`:''}</span>
 </button>`;
 }
 function renderNotes(remote){
@@ -424,7 +427,6 @@ function stamp(n){
  const u=new Date(n.updated);
  $('#n-saved').textContent='Saved automatically · last edited '+(ymd(u)===ymd(new Date())?'':DM.format(u)+' ')+tm(n.updated);
 }
-function grow(){nBody.style.height='auto';nBody.style.height=Math.max(220,nBody.scrollHeight+4)+'px'}
 function renderPoints(n){
  pl.innerHTML=n.points.map(p=>`<li data-pid="${p.id}"${p.imp?' class="imp"':''}>
 <span class="pt">${p.at?tm(p.at):''}</span>
@@ -438,18 +440,18 @@ function renderPoints(n){
 function fillNote(){
  const n=N.items.get(openId);if(!n)return;
  $('#ned-empty').hidden=true;$('#ned-body').hidden=false;
- $('#n-title').value=n.title;nBody.value=n.body;
+ $('#n-title').value=n.title;
  $$('input[name=nk]').forEach(r=>{r.checked=r.value===n.kind});
  $('#n-imp').setAttribute('aria-pressed',String(n.imp));
  const d=new Date(n.created);
  $('#m-y').textContent=d.getFullYear();$('#m-d').textContent=DM.format(d);
  $('#m-wl').textContent=WD.format(d);$('#m-ws').textContent=WS.format(d);$('#m-t').textContent=tm(n.created);
- stamp(n);renderPoints(n);grow();
+ stamp(n);renderPoints(n);renderLines(n);
 }
 function dropIfEmpty(id){const o=N.items.get(id);if(o&&nEmpty(o))N.drop(id)}
 function openNote(id,focus){
  if(openId&&openId!==id){const old=openId;openId=null;dropIfEmpty(old)}
- openId=id;nWrap.classList.add('open');fillNote();renderNotes();
+ openId=id;fullWarned=false;nWrap.classList.add('open');fillNote();renderNotes();
  if(!wide())$('#v-notes').scrollIntoView({block:'start'});
  if(focus)$('#n-title').focus();
 }
@@ -464,7 +466,7 @@ function edit(fn,lazy){
 }
 $('.newn').addEventListener('click',e=>{
  const b=e.target.closest('[data-new]');if(!b)return;
- const now=Date.now(),n={id:rid(),kind:b.dataset.new,title:'',body:'',points:[],imp:false,created:now,updated:now};
+ const now=Date.now(),n={id:rid(),kind:b.dataset.new,title:'',body:'',checks:[],points:[],imp:false,created:now,updated:now};
  nf='all';nterm='';$('#nq').value='';
  N.put(n);openNote(n.id,true);
 });
@@ -474,7 +476,78 @@ $('#nq').addEventListener('input',e=>{nterm=e.target.value.trim();renderNotes()}
 $('#n-back').addEventListener('click',()=>{N.flushAll();const id=openId;closeNote();dropIfEmpty(id);renderNotes();$('#v-notes').scrollIntoView({block:'start'})});
 $('#n-title').addEventListener('input',e=>edit(n=>{n.title=e.target.value.slice(0,200)},true));
 $('#n-title').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#n-point').focus()}});
-nBody.addEventListener('input',()=>{edit(n=>{n.body=nBody.value.slice(0,30000)},true);grow()});
+/* Notes checklist: one tick box per line. Enter starts a new line; Backspace at
+   the start of a line joins it to the line above. Saved as plain text lines
+   (body) plus the numbers of the ticked lines (checks). */
+const rowsOf=()=>[...nLines.children],taOf=r=>r.querySelector('.lt'),ckOf=r=>r.querySelector('input');
+function lineRow(t,done){
+ const r=document.createElement('div');r.className='ln';r.setAttribute('role','listitem');
+ r.innerHTML='<label class="chk"><input type="checkbox"></label><textarea class="lt" rows="1" enterkeyhint="enter"></textarea>';
+ taOf(r).value=t;ckOf(r).checked=!!done;tidyRow(r);return r;
+}
+function tidyRow(r){
+ const done=ckOf(r).checked,empty=!taOf(r).value.trim();
+ r.classList.toggle('done',done);r.classList.toggle('empty',empty);
+ ckOf(r).setAttribute('aria-label',done?'Done, tap to untick':'Tick when done');
+}
+function growLine(ta){if(!ta.offsetParent)return;ta.style.height='auto';ta.style.height=ta.scrollHeight+'px'}
+const growLines=()=>rowsOf().forEach(r=>growLine(taOf(r)));
+function relabel(){
+ const rs=rowsOf();
+ rs.forEach((r,i)=>{const ta=taOf(r);ta.setAttribute('aria-label','Line '+(i+1));ta.placeholder=rs.length===1&&i===0?'Type a line, press Enter for the next one. Tick the box when it’s done.':''});
+}
+function renderLines(n){
+ const cs=new Set(n.checks||[]);
+ nLines.replaceChildren(...n.body.split('\n').map((t,i)=>lineRow(t,cs.has(i))));
+ relabel();growLines();
+}
+let fullWarned=false;
+function saveLines(lazy){
+ let body='';const checks=[];
+ rowsOf().forEach((r,i)=>{if(i)body+='\n';body+=taOf(r).value;if(ckOf(r).checked)checks.push(i)});
+ if(body.length>30000){body=body.slice(0,30000);if(!fullWarned){fullWarned=true;toast('This note is full. Start a new note for more lines.')}}
+ const lc=body.split('\n').length;
+ edit(n=>{n.body=body;n.checks=checks.filter(i=>i<lc)},lazy);
+}
+function caretTo(r,pos){const ta=taOf(r);ta.focus();const p=Math.min(pos,ta.value.length);ta.setSelectionRange(p,p)}
+function joinRows(a,b){
+ const ta=taOf(a),at=ta.value.length;
+ if(!ta.value.trim())ckOf(a).checked=ckOf(b).checked;
+ ta.value+=taOf(b).value;b.remove();
+ tidyRow(a);growLine(ta);relabel();caretTo(a,at);saveLines(false);
+}
+nLines.addEventListener('input',e=>{
+ const ta=e.target;if(!ta.classList.contains('lt'))return;
+ const r=ta.closest('.ln');
+ if(!/[\r\n]/.test(ta.value)){tidyRow(r);growLine(ta);saveLines(true);return}
+ // Enter (or pasted lines): split this line into one row per line.
+ const parts=ta.value.replace(/\r\n?/g,'\n').split('\n');
+ let k=0,off=ta.selectionStart;
+ while(k<parts.length-1&&off>parts[k].length){off-=parts[k].length+1;k++}
+ const made=[r],wasDone=ckOf(r).checked;
+ ta.value=parts[0];
+ for(let i=1;i<parts.length;i++){const nr=lineRow(parts[i],false);made[i-1].after(nr);made.push(nr)}
+ if(wasDone&&!parts[0].trim()){ckOf(r).checked=false;ckOf(made[1]).checked=true}
+ made.forEach(x=>{tidyRow(x);growLine(taOf(x))});
+ relabel();caretTo(made[k],off);saveLines(false);
+});
+nLines.addEventListener('change',e=>{
+ if(e.target.type!=='checkbox')return;
+ tidyRow(e.target.closest('.ln'));saveLines(false);
+});
+nLines.addEventListener('keydown',e=>{
+ const ta=e.target;if(!ta.classList.contains('lt')||e.isComposing)return;
+ const r=ta.closest('.ln'),s=ta.selectionStart,en=ta.selectionEnd,len=ta.value.length;
+ const prev=r.previousElementSibling,next=r.nextElementSibling,oneLine=ta.scrollHeight<=44;
+ if(e.key==='Backspace'&&s===0&&en===0&&prev){e.preventDefault();joinRows(prev,r)}
+ else if(e.key==='Delete'&&s===len&&en===len&&next){e.preventDefault();joinRows(r,next)}
+ else if(e.key==='ArrowUp'&&prev&&s===en&&(oneLine||s===0)){e.preventDefault();caretTo(prev,s)}
+ else if(e.key==='ArrowDown'&&next&&s===en&&(oneLine||s===len)){e.preventDefault();caretTo(next,s)}
+});
+// A tap on the empty space under the lines puts the cursor at the end of the last line.
+nLines.addEventListener('click',e=>{if(e.target===nLines){const l=rowsOf().pop();if(l)caretTo(l,Infinity)}});
+let growRaf=0;
+addEventListener('resize',()=>{cancelAnimationFrame(growRaf);growRaf=requestAnimationFrame(()=>{if(openId)growLines()})});
 nEd.addEventListener('focusout',()=>N.flushAll());
 $('#kseg').addEventListener('change',e=>{if(e.target.name==='nk')edit(n=>{n.kind=e.target.value})});
 $('#n-imp').addEventListener('click',()=>{const n=edit(n=>{n.imp=!n.imp});if(n)$('#n-imp').setAttribute('aria-pressed',String(n.imp))});
@@ -528,7 +601,7 @@ function show(){
  $$('[data-nav]').forEach(a=>{if(a.dataset.nav===view)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
  $('#h1').textContent=view==='notes'?'My notes':'My to-do list';
  document.title=(view==='notes'?'Notes':'To-do list')+' · Planner';
- if(view==='notes'){if(!openId&&wide())openRecent();renderNotes()}
+ if(view==='notes'){if(!openId&&wide())openRecent();renderNotes();if(openId)growLines()}
  else if(openId){N.flushAll();const id=openId,n=N.items.get(id);if(n&&nEmpty(n)){closeNote();dropIfEmpty(id)}}
 }
 addEventListener('hashchange',()=>{if(me){show();window.scrollTo(0,0)}});

@@ -7,8 +7,9 @@ see their tasks and notes, on any phone or laptop.
 - **To-do list**: Year, Date and Day columns, with an optional reminder time
   on each task.
 - **Notes**: for meetings, discussions and your own thoughts. Each note has
-  quick key points (mark one as important, or turn it into a to-do) and free
-  text that saves by itself.
+  quick key points (mark one as important, or turn it into a to-do) and a
+  notes checklist: every line has its own tick box, Enter starts a new line,
+  and ticked lines are crossed out. Everything saves by itself.
 - **Reminders**: they ring while the site is open in a browser tab, whether
   the tab is on screen or minimized. When the browser is closed nothing rings,
   and a reminder whose time passed while it was closed stays quiet and shows
@@ -182,10 +183,10 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
 npm test
 ```
 
-This runs 11 automatic checks against a temporary database: sign-up and
+This runs 12 automatic checks against a temporary database: sign-up and
 login by email and by mobile number, wrong passwords, password reset with
 the recovery code, keeping each person's data separate, size limits, attack
-protection and rate limits. To run them against PostgreSQL, set
+protection, rate limits and the ticks in the notes checklist. To run them against PostgreSQL, set
 `DATABASE_URL` first.
 
 ## Files

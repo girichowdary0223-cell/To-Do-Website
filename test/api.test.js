@@ -127,6 +127,22 @@ test('rejects bad or oversized items', async () => {
   assert.equal(t3.extra, undefined);
 });
 
+test('notes checklist keeps which lines are ticked', async () => {
+  const note = { kind: 'meeting', title: 'Checklist', body: 'Book room\nSend agenda\nOrder lunch', checks: [2, 0, 0, 7, -1, 1.5, 'x'] };
+  assert.equal((await a('PUT', '/api/notes/n3', note)).status, 200);
+  let n3 = (await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n3');
+  // only real line numbers are kept, without repeats, in order
+  assert.deepEqual(n3.checks, [0, 2]);
+  assert.equal(n3.body, 'Book room\nSend agenda\nOrder lunch');
+  // older notes saved without ticks read back with none
+  assert.equal((await a('PUT', '/api/notes/n4', { kind: 'thought', body: 'Just text' })).status, 200);
+  assert.deepEqual((await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n4').checks, []);
+  // untick everything
+  await a('PUT', '/api/notes/n3', Object.assign({}, note, { checks: [] }));
+  n3 = (await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n3');
+  assert.deepEqual(n3.checks, []);
+});
+
 test('blocks requests from other websites', async () => {
   assert.equal((await a('POST', '/api/logout', {}, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await a('PUT', '/api/tasks/t4', { text: 'x', date: '2026-12-16' }, { 'Content-Type': 'text/plain' })).status, 415);
