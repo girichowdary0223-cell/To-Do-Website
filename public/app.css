@@ -261,7 +261,7 @@ input.ptx:focus{box-shadow:0 0 0 2px var(--ink)}
 .ln.empty .chk input{opacity:.4}
 .ln .lt{display:block;min-height:40px;height:40px;padding:8px 10px 8px 4px;border:0;border-radius:6px;background:transparent;font-size:16px;line-height:24px;resize:none;overflow:hidden;box-shadow:none}
 .ln .lt:focus{box-shadow:none;background:var(--soft)}
-.ln.done .lt{color:var(--mute);text-decoration:line-through}
+.ln.done .lt{color:var(--mute)}
 .saved{font-size:13px;color:var(--mute);margin:8px 0 0}
 
 /* footer */
