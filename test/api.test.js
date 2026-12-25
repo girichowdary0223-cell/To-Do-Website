@@ -7,6 +7,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
 
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -17,10 +19,21 @@ const PH = String(Math.floor(1e8 + Math.random() * 9e8)); // 9 digits after the 
 let proc;
 let dataDir;
 
+// A stand-in for a browser push service (like Chrome's): records what the server sends.
+const pushed = [];
+let pushReply = 201;
+const pushSvc = http.createServer((req, res) => {
+  const parts = [];
+  req.on('data', (d) => parts.push(d));
+  req.on('end', () => { pushed.push({ path: req.url, headers: req.headers, body: Buffer.concat(parts) }); res.writeHead(pushReply); res.end(); });
+});
+const PUSH_PORT = PORT + 100;
+
 before(async () => {
+  await new Promise((r) => pushSvc.listen(PUSH_PORT, '127.0.0.1', r));
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'planner-test-'));
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, '..', 'server.js')], {
-    env: Object.assign({}, process.env, { PORT: String(PORT), DATA_DIR: dataDir }),
+    env: Object.assign({}, process.env, { PORT: String(PORT), DATA_DIR: dataDir, PUSH_SCAN_MS: '300', PUSH_TEST_PREFIX: `http://127.0.0.1:${PUSH_PORT}/` }),
     stdio: ['ignore', 'pipe', 'inherit']
   });
   await new Promise((resolve, reject) => {
@@ -29,7 +42,7 @@ before(async () => {
     proc.on('exit', (c) => reject(new Error('server exited ' + c)));
   });
 });
-after(() => { proc.kill(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+after(() => { proc.kill(); pushSvc.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
 
 // a tiny browser: keeps its own login cookie
 function client() {
@@ -253,6 +266,143 @@ test('teams: names show to teammates, and an owner who leaves passes the team on
   assert.equal((await q('GET', '/api/shared')).json.teams[0].members.length, 2);
   assert.equal((await o('DELETE', '/api/account', { password: 'team-pass-1' })).status, 200);
   assert.equal((await q('GET', '/api/shared')).json.teams[0].members.length, 1);
+});
+
+// ---------- reminder alerts sent by the server (Web Push) ----------
+// a pretend browser: its push keys, and how it reads a message (RFC 8291)
+function fakeBrowser(name) {
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  return {
+    endpoint: `http://127.0.0.1:${PUSH_PORT}/${name}`,
+    keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') },
+    read(body) {
+      const salt = body.subarray(0, 16), idlen = body[20], as = body.subarray(21, 21 + idlen), ct = body.subarray(21 + idlen);
+      const ikm = Buffer.from(crypto.hkdfSync('sha256', ecdh.computeSecret(as), auth, Buffer.concat([Buffer.from('WebPush: info\0'), ecdh.getPublicKey(), as]), 32));
+      const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+      const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+      const d = crypto.createDecipheriv('aes-128-gcm', cek, nonce);
+      d.setAuthTag(ct.subarray(ct.length - 16));
+      const pt = Buffer.concat([d.update(ct.subarray(0, ct.length - 16)), d.final()]);
+      return JSON.parse(pt.subarray(0, pt.lastIndexOf(2)).toString('utf8'));
+    }
+  };
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const to = (name) => pushed.filter((x) => x.path === '/' + name);
+// the current minute as a date and time on the wall clock in a time zone
+function wallNow(tz) {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(Date.now())) p[x.type] = x.value;
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+}
+
+test('reminder alerts: the server sends each reminder at its time, only while the site is open', async () => {
+  const c = client();
+  assert.equal((await c('POST', '/api/signup', { login: `push.${RUN}@example.com`, via: 'email', password: 'push-pass-1' })).status, 200);
+  const key = (await c('GET', '/api/push/key')).json.key;
+  assert.equal(Buffer.from(key, 'base64url').length, 65);
+
+  // only real push services; good keys needed
+  const br = fakeBrowser('laptop-' + RUN);
+  assert.equal((await c('POST', '/api/push/subscribe', { endpoint: 'https://evil.example/x', keys: br.keys })).status, 400);
+  assert.equal((await c('POST', '/api/push/subscribe', { endpoint: br.endpoint, keys: { p256dh: 'abc', auth: 'x' } })).status, 400);
+  assert.equal((await c('POST', '/api/push/subscribe', { endpoint: br.endpoint, keys: br.keys, tz: 'Asia/Kolkata' })).status, 200);
+
+  // a reminder due in a moment arrives once, encrypted, signed, with the task text
+  await c('PUT', '/api/tasks/r1', { text: 'Call the bank', date: '2026-12-25', time: '09:00', snz: Date.now() + 700 });
+  await sleep(1800);
+  assert.equal(to('laptop-' + RUN).length, 1);
+  const msg = to('laptop-' + RUN)[0];
+  assert.match(msg.headers.authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
+  assert.equal(msg.headers['content-encoding'], 'aes128gcm');
+  assert.equal(msg.headers.ttl, '300');
+  const body = br.read(msg.body);
+  assert.equal(body.text, 'Call the bank');
+  assert.equal(body.tag, 'task-r1');
+  // not sent again; and once the browser says it showed it, it is remembered as rung
+  assert.equal((await c('GET', '/api/tasks')).json.items.find((t) => t.id === 'r1').fired, false);
+  await c('POST', '/api/push/shown', { tag: body.tag, at: body.at });
+  assert.equal((await c('GET', '/api/tasks')).json.items.find((t) => t.id === 'r1').fired, true);
+  await sleep(900);
+  assert.equal(to('laptop-' + RUN).length, 1);
+
+  // the time on the wall clock in the browser's time zone counts (here: India)
+  const w = wallNow('Asia/Kolkata');
+  await c('PUT', '/api/tasks/r2', { text: 'Tea break', date: w.date, time: w.time });
+  // done tasks and times more than 10 minutes ago are not sent
+  await c('PUT', '/api/tasks/r3', { text: 'Already done', date: w.date, time: w.time, done: true });
+  await c('PUT', '/api/tasks/r4', { text: 'Long ago', date: '2026-01-01', time: '09:00', snz: Date.now() - 3600 * 1000 });
+  await sleep(1200);
+  assert.deepEqual(to('laptop-' + RUN).map((x) => br.read(x.body).text).sort(), ['Call the bank', 'Tea break']);
+
+  // the page was open and already rang it: not sent again
+  await c('POST', '/api/push/beat', { endpoint: br.endpoint });
+  await c('PUT', '/api/tasks/r5', { text: 'Rang on the page', date: '2026-12-25', time: '09:00', snz: Date.now() + 300, fired: true });
+  await sleep(1200);
+  assert.equal(to('laptop-' + RUN).length, 2);
+
+  // the last tab closed ("away"): nothing is sent until the site is open again
+  await c('POST', '/api/push/away', { endpoint: br.endpoint });
+  await c('PUT', '/api/tasks/r6', { text: 'While away', date: '2026-12-25', time: '09:00', snz: Date.now() + 300 });
+  await sleep(1200);
+  assert.equal(to('laptop-' + RUN).length, 2);
+  await c('POST', '/api/push/beat', { endpoint: br.endpoint });
+  await sleep(900);
+  assert.equal(br.read(to('laptop-' + RUN)[2].body).text, 'While away'); // still within its 10 minutes
+
+  // logging out on that browser stops its alerts
+  const other = client();
+  await other('POST', '/api/login', { login: `push.${RUN}@example.com`, via: 'email', password: 'push-pass-1' });
+  await c('POST', '/api/logout', {});
+  await other('PUT', '/api/tasks/r7', { text: 'After logout', date: '2026-12-25', time: '09:00', snz: Date.now() + 300 });
+  await sleep(1200);
+  assert.equal(to('laptop-' + RUN).length, 3);
+
+  // a browser that unsubscribed (push service says "gone") is forgotten
+  const ph = fakeBrowser('phone-' + RUN);
+  assert.equal((await other('POST', '/api/push/subscribe', { endpoint: ph.endpoint, keys: ph.keys, tz: 'UTC' })).status, 200);
+  pushReply = 410;
+  await other('PUT', '/api/tasks/r8', { text: 'Gone', date: '2026-12-25', time: '09:00', snz: Date.now() + 300 });
+  await sleep(1200);
+  pushReply = 201;
+  assert.equal(to('phone-' + RUN).length, 1);
+  await other('PUT', '/api/tasks/r9', { text: 'Gone again', date: '2026-12-25', time: '09:00', snz: Date.now() + 300 });
+  await sleep(1200);
+  assert.equal(to('phone-' + RUN).length, 1);
+  assert.equal((await other('POST', '/api/push/beat', { endpoint: ph.endpoint })).json.ok, false); // the page will sign up again
+});
+
+test('reminder alerts: team reminders go to team members when set to "me and my team"', async () => {
+  const [o, mbr] = [client(), client()];
+  await o('POST', '/api/signup', { login: `owner.${RUN}@example.com`, via: 'email', password: 'push-pass-1', name: 'Odette' });
+  await mbr('POST', '/api/signup', { login: `member.${RUN}@example.com`, via: 'email', password: 'push-pass-1' });
+  const team = (await o('POST', '/api/teams', { name: 'Ops' })).json.teams[0];
+  await mbr('POST', '/api/teams/join', { code: team.code });
+  const br = fakeBrowser('member-' + RUN);
+  await mbr('POST', '/api/push/subscribe', { endpoint: br.endpoint, keys: br.keys, tz: 'Europe/London' });
+  const w = wallNow('Europe/London');
+  await o('PUT', '/api/tasks/t1', { text: 'Team call', date: w.date, time: w.time, team: team.id, tr: true });
+  await o('PUT', '/api/tasks/t2', { text: 'Only for Odette', date: w.date, time: w.time, team: team.id, tr: false });
+  await o('PUT', '/api/tasks/t3', { text: 'Private', date: w.date, time: w.time });
+  await sleep(1500);
+  const got = to('member-' + RUN).map((x) => br.read(x.body));
+  assert.deepEqual(got.map((x) => x.text), ['Team call']);
+  assert.equal(got[0].by, 'Odette');
+  assert.match(got[0].tag, /^task-.+:t1$/);
+  // once shown, the member's own state remembers it rang (the owner's task is not touched)
+  await mbr('POST', '/api/push/shown', { tag: got[0].tag, at: got[0].at, base: got[0].base });
+  const rs = (await mbr('GET', '/api/rstate')).json.items;
+  assert.equal(rs.length, 1);
+  assert.equal(rs[0].fired, true);
+  assert.equal(rs[0].at, got[0].base);
+  assert.equal((await o('GET', '/api/tasks')).json.items.find((t) => t.id === 't1').fired, false);
+  // someone outside the team cannot use it
+  const out = client();
+  await out('POST', '/api/signup', { login: `outsider.${RUN}@example.com`, via: 'email', password: 'push-pass-1' });
+  await out('POST', '/api/push/shown', { tag: got[0].tag, at: got[0].at, base: got[0].base });
+  assert.equal((await out('GET', '/api/rstate')).json.items.length, 0);
 });
 
 test('reset a forgotten password with the recovery code', async () => {

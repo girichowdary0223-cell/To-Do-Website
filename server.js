@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { openDb, isUniqueError } = require('./lib/db');
 const auth = require('./lib/auth');
+const push = require('./lib/push');
 const { LIMITS, cleanTask, cleanNote, cleanRstate } = require('./lib/validate');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -183,6 +184,9 @@ async function api(req, res, p) {
   }
   const ip = clientIp(req);
 
+  // a quick answer for an uptime monitor, which also keeps a free server from going to sleep
+  if (p === '/api/health' && (m === 'GET' || m === 'HEAD')) return send(res, 200, { ok: true });
+
   if (p === '/api/me' && m === 'GET') {
     const u = await auth.current(db, req, res);
     return send(res, 200, { user: u ? publicUser(u) : null });
@@ -274,6 +278,13 @@ async function api(req, res, p) {
   const u = await auth.current(db, req, res);
   if (!u) return fail(res, 401, 'Please log in again.');
 
+  if (p.startsWith('/api/push/')) {
+    const r = await push.route(db, req, res, u, p, m, {
+      send, fail, readBody, limit: auth.limit.hit, isHttps: (q) => q.headers['x-forwarded-proto'] === 'https'
+    });
+    return r === false ? fail(res, 404, 'Not found.') : r;
+  }
+
   if (p === '/api/password' && m === 'POST') {
     const b = await readBody(req, 4096);
     if (!auth.limit.hit('pw:' + u.id, 10)) return fail(res, 429, TOO_MANY);
@@ -292,6 +303,7 @@ async function api(req, res, p) {
     if (!(await auth.verify(String(b.password || ''), u.pass_hash))) return fail(res, 401, 'That password is not right.');
     for (const t of await db.all('SELECT team_id FROM team_members WHERE user_id = ?', [u.id])) await leaveTeam(t.team_id, u.id);
     await db.run('DELETE FROM items WHERE user_id = ?', [u.id]);
+    await db.run('DELETE FROM push_subs WHERE user_id = ?', [u.id]);
     await db.run('DELETE FROM sessions WHERE user_id = ?', [u.id]);
     await db.run('DELETE FROM users WHERE id = ?', [u.id]);
     auth.setCookie(req, res, '', 0);
@@ -438,6 +450,7 @@ const server = http.createServer(async (req, res) => {
 
 openDb().then((d) => {
   db = d;
+  push.startLoop(db);
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Planner is running on port ${PORT} (database: ${db.kind}${db.file ? ', ' + db.file : ''})`);
   });

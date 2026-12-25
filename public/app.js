@@ -267,7 +267,7 @@ async function enter(user){
  T.reset();N.reset();R.reset();SH.teams=[];SH.tasks=new Map();SH.notes=new Map();teamsChanged();
  show();lastMin='';tick();
  await Promise.all([T.load(),N.load(),R.load(),loadShared()]);
- pruneR();
+ pruneR();pushSetup();
  if(view==='notes'&&!openId&&wide())openRecent();
  alertsNote();
 }
@@ -291,7 +291,7 @@ function leave(msg){
 function expired(){if(me)leave('Your session has ended. Please log in again.')}
 async function logout(){
  N.flushAll();T.flushAll();R.flushAll();
- await Promise.all([N.settle(),T.settle(),R.settle()]);
+ await Promise.all([N.settle(),T.settle(),R.settle(),pushOff()]);
  try{await api('POST','/api/logout',{})}catch(e){}
  leave('');
  toast('You are logged out.');
@@ -807,7 +807,7 @@ let swReg=null;
 if('serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/sw.js').then(r=>{swReg=r},()=>{})}
 function alertsNote(){$('#alrt').hidden=!(me&&canNote&&Notification.permission==='default')}
 $('#alrt-btn').addEventListener('click',()=>{
- try{Promise.resolve(Notification.requestPermission()).then(p=>{alertsNote();if(p==='granted')toast('Pop-up alerts are on.');else if(p==='denied')toast('Pop-up alerts are blocked. You can allow them in your browser’s site settings.')},alertsNote)}catch(e){alertsNote()}
+ try{Promise.resolve(Notification.requestPermission()).then(p=>{alertsNote();if(p==='granted'){toast('Pop-up alerts are on.');pushSetup()}else if(p==='denied')toast('Pop-up alerts are blocked. You can allow them in your browser’s site settings.')},alertsNote)}catch(e){alertsNote()}
 });
 async function notify(t){
  if(!(canNote&&Notification.permission==='granted'))return;
@@ -816,6 +816,49 @@ async function notify(t){
  try{if(swReg){await swReg.showNotification(title,opts);return}}catch(e){}
  try{const n=new Notification(title,opts);n.onclick=()=>{window.focus();n.close()}}catch(e){}
 }
+/* ---------- reminder alerts from the server (Web Push) ---------- */
+// With pop-up alerts allowed, the server also sends each reminder at its time, so it arrives even
+// when this tab has been in the background long enough for the browser to pause or unload it.
+// The page checks in every minute; when the last tab closes, the worker tells the server "away".
+let pushEp='',lastBeat=0;
+const canPush=canNote&&'serviceWorker' in navigator&&'PushManager' in window;
+const keyBytes=k=>{const s=atob(k.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(s,c=>c.charCodeAt(0))};
+let pushing=null;
+function pushSetup(){
+ if(!me||!canPush||Notification.permission!=='granted')return Promise.resolve();
+ if(pushing)return pushing;
+ pushing=(async()=>{
+  try{
+   const reg=await navigator.serviceWorker.ready;
+   const {key}=await api('GET','/api/push/key');
+   const want=keyBytes(key);
+   let sub=await reg.pushManager.getSubscription();
+   if(sub){
+    const have=sub.options&&sub.options.applicationServerKey?new Uint8Array(sub.options.applicationServerKey):null;
+    if(!have||have.length!==want.length||have.some((b,i)=>b!==want[i])){await sub.unsubscribe();sub=null}
+   }
+   if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:want});
+   const j=sub.toJSON();
+   await api('POST','/api/push/subscribe',{endpoint:j.endpoint,keys:j.keys,tz:Intl.DateTimeFormat().resolvedOptions().timeZone});
+   pushEp=j.endpoint;lastBeat=Date.now();
+  }catch(e){pushEp=''}
+  pushing=null;
+ })();
+ return pushing;
+}
+function beat(){
+ if(!me||!pushEp||Date.now()-lastBeat<60000)return;
+ lastBeat=Date.now();
+ api('POST','/api/push/beat',{endpoint:pushEp}).then(j=>{if(j&&j.ok===false)pushSetup()},()=>{});
+}
+async function pushOff(){
+ const ep=pushEp;pushEp='';
+ if(!ep)return;
+ try{await api('DELETE','/api/push/subscribe',{endpoint:ep})}catch(e){}
+ try{const reg=await navigator.serviceWorker.ready,s=await reg.pushManager.getSubscription();if(s)await s.unsubscribe()}catch(e){}
+}
+addEventListener('pagehide',()=>{try{if(pushEp&&navigator.serviceWorker.controller)navigator.serviceWorker.controller.postMessage({type:'away',endpoint:pushEp})}catch(e){}});
+addEventListener('pageshow',e=>{if(e.persisted&&me)pushSetup()});
 function closeNotes(id){try{if(swReg)swReg.getNotifications({tag:'task-'+id}).then(ns=>ns.forEach(n=>n.close()),()=>{})}catch(e){}}
 $('#test').addEventListener('click',()=>{unlock();setTimeout(()=>{if(ac&&ac.state==='running'){chime();toast('That is the reminder chime.')}else toast('Sound is blocked in this browser; reminders will still pop up on screen.')},150)});
 
@@ -856,13 +899,16 @@ function ringAct(a){
 }
 rg.addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(b)ringAct(b.dataset.r)});
 rg.addEventListener('cancel',e=>{e.preventDefault();ringAct('x')});
-function check(){
- const now=Date.now();
+let lateAt=0;
+function check(fresh){
+ const now=Date.now();let late=false;
  for(const t of [...T.items.values()]){
   if(t.done||t.fired)continue;
   const due=dueAt(t);
   // ring only for times that arrive while this page is open (on screen or minimized)
   if(!due||due>now||due<bootAt-6e4||now-due>864e5)continue;
+  // well past its time: this tab was probably paused, and the server may have sent it already
+  if(pushEp&&!fresh&&now-due>12e4){late=true;continue}
   T.put(Object.assign({},t,{fired:true}));
   ring(t.id);
  }
@@ -873,16 +919,18 @@ function check(){
   if(st.fired)continue;
   const s=seen.get(t.key),from=Math.max(bootAt,s&&s.base===st.base?s.at:0);
   if(!st.due||st.due>now||(!st.snz&&st.due<from-6e4)||now-st.due>864e5)continue;
+  if(pushEp&&!fresh&&now-st.due>12e4){late=true;continue}
   R.put({id:rKey(t),at:st.base,fired:true,snz:st.snz});
   ring(t.key);
  }
+ if(late&&now-lateAt>3e4){lateAt=now;Promise.all([T.load(),R.load()]).then(()=>check(true),()=>check(true))}
 }
 let lastMin='';
 function tick(){
  if(!me)return;
  const d=new Date(),k=ymd(d)+' '+d.getHours()+':'+d.getMinutes();
  if(k!==lastMin){lastMin=k;render()}
- check();soundTick();
+ check();soundTick();beat();
 }
 // a worker keeps time in minimized tabs, where page timers are slowed down
 let wk=null;

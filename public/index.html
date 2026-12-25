@@ -97,7 +97,7 @@
    </div>
   </div>
   <div class="notice" id="snd" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span>Click or tap anywhere on this page once to switch on the reminder sound.</span></div>
-  <div class="notice" id="alrt" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Get a pop-up on your screen when a reminder is due, even while this tab is minimized.</span><button type="button" class="solid sm-btn" id="alrt-btn">Allow pop-up alerts</button></div>
+  <div class="notice" id="alrt" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span>Get a pop-up on your screen when a reminder is due, even when this tab is minimized or has been in the background for a long time.</span><button type="button" class="solid sm-btn" id="alrt-btn">Allow pop-up alerts</button></div>
 
   <form id="add" class="add" autocomplete="off" data-v="todo">
    <label class="f-text">To-do
@@ -244,7 +244,7 @@
 <footer class="foot band">
  <div class="wrap">
   <div>
-   <p><b>How reminders work.</b> Reminders ring while this page is open in your browser, whether it is on screen or in a minimized tab: a chime plays and a large yellow reminder appears that you can snooze or mark done. When the browser is closed nothing rings, and reminders that pass while it is closed stay quiet; they show as “passed” in your list. Team reminders ring the same way for each team member, while the page is open in their browser.</p>
+   <p><b>How reminders work.</b> Reminders ring while this page is open in your browser, whether it is on screen or in a minimized tab: a chime plays and a large yellow reminder appears that you can snooze or mark done. When the browser is closed nothing rings, and reminders that pass while it is closed stay quiet; they show as “passed” in your list. Team reminders ring the same way for each team member, while the page is open in their browser. With <b>pop-up alerts</b> allowed, the server also sends each reminder to your browser at its time, so it still pops up when the tab has been in the background so long that the browser paused it.</p>
   </div>
   <div class="fb">
    <button type="button" class="ghost" id="test">Test the chime</button>

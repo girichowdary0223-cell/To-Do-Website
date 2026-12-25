@@ -20,9 +20,11 @@ see their tasks and notes, on any phone or laptop.
   you, or you and your team. Team members can see what is shared with them,
   but only the person who made it can change it.
 - **Reminders**: they ring while the site is open in a browser tab, whether
-  the tab is on screen or minimized. When the browser is closed nothing rings,
-  and a reminder whose time passed while it was closed stays quiet and shows
-  as "passed".
+  the tab is on screen or minimized. With pop-up alerts allowed, the server
+  also sends each reminder to the browser at its time, so it pops up even when
+  the browser has paused or unloaded a tab left in the background. When the
+  browser is closed nothing rings, and a reminder whose time passed while it
+  was closed stays quiet and shows as "passed".
 
 ---
 
@@ -53,8 +55,22 @@ a little from the steps below.)
    for example `https://your-planner.onrender.com`. Share that link.
 
 Free Render sites go to sleep after about 15 minutes with no visitors, so
-the first visit after that takes up to a minute to load. Reminders are not
-affected: they run in each person's browser.
+the first visit after that takes up to a minute to load. A sleeping server
+cannot send pop-up reminder alerts, so a reminder can then only ring if its
+tab is still running (see [Keeping a free server awake](#keeping-a-free-server-awake)).
+
+#### Keeping a free server awake
+
+Pick one:
+
+- **Built in**: in Render, open your service, then **Environment**, and add
+  `KEEP_AWAKE` with the value `on`. The server then visits its own address
+  every 10 minutes, only while someone has had the site open in the last day.
+  A service that never sleeps uses up to about 744 of Render's 750 free hours
+  a month, so do this only if it is your only free Render service.
+- **Outside monitor**: make a free monitor at a site such as UptimeRobot that
+  opens `https://your-planner.onrender.com/api/health` every 5 minutes.
+- Or use a paid plan, which never sleeps.
 
 > On Render you **must** set `DATABASE_URL`. Without it the site saves data
 > in a file, and Render's free disk is wiped on every restart.
@@ -131,6 +147,8 @@ All settings are optional.
 | `PORT`         | The port the website listens on.                                      | `3000`                  |
 | `DATABASE_URL` | A PostgreSQL connection string. When set, all data is stored there. | not set (uses a file)   |
 | `DATA_DIR`     | Folder for the database file when `DATABASE_URL` is not set.         | `./data` (`/data` in Docker) |
+| `KEEP_AWAKE`   | `on`: keeps a free server that sleeps (like Render's) awake while the site is in use, so reminder alerts go out on time. | off |
+| `PUBLIC_URL`   | The site's address, used by `KEEP_AWAKE`. Render fills this in by itself. | Render's address |
 
 The file database needs a disk that is kept between restarts: your own
 computer, a server, a Docker volume, or a hosting "persistent disk".
@@ -173,10 +191,27 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
 - After a person taps **Allow pop-up alerts**, the system notification
   appears too, even when another window is in front. This needs https (or
   `localhost`).
+- **Alerts sent by the server**: browsers pause, and later unload, tabs
+  that stay in the background for a long time, and then the page itself
+  cannot ring. So once pop-up alerts are allowed, the server also sends each
+  reminder to that browser at its time (Web Push, through the browser's own
+  push service: Google for Chrome, Mozilla for Firefox, Microsoft for Edge,
+  Apple for Safari). It arrives as a pop-up even when the tab is paused or
+  unloaded. Nothing to set up: the server makes its own keys on first start.
+  - It is only sent while the site is open in that browser: when the last
+    tab of the site closes, the browser tells the server to stop, and a
+    browser not heard from for a day is left alone. Logging out also stops it.
+  - The pop-up and the page's own alert share one label, so a reminder never
+    shows twice. When the pop-up has shown, the page does not ring it again.
+  - If the computer was asleep at the reminder time, the alert is dropped
+    after 5 minutes; the page then rings the reminder when you come back.
+  - The server must be awake at the reminder time. See
+    [Keeping a free server awake](#keeping-a-free-server-awake).
 - When the browser is closed, nothing rings. Reminders that passed while it
   was closed do not ring later; the list shows them as "passed".
-- Phones pause pages that are not on screen to save battery. For a reminder
-  to ring on a phone, keep the site open on screen or in a recent tab.
+- Phones pause pages that are not on screen to save battery. With pop-up
+  alerts allowed, reminders still pop up while the site stays open in a tab
+  (Android Chrome; on iPhone, only after adding the site to the Home Screen).
 - **Team reminders**: when a shared task's reminder is set to "Me and my
   team", it also rings for each team member at that time, with the same rules
   (only while the site is open in their browser). Each person can snooze or
@@ -197,11 +232,13 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
 npm test
 ```
 
-This runs 14 automatic checks against a temporary database: sign-up and
+This runs 16 automatic checks against a temporary database: sign-up and
 login by email and by mobile number, wrong passwords, password reset with
 the recovery code, keeping each person's data separate, size limits, attack
 protection, rate limits, the ticks in the notes checklist, and teams (only
-members see shared items, leaving or being removed makes them private again). To run them against PostgreSQL, set
+members see shared items, leaving or being removed makes them private again), and
+reminder alerts from the server (sent on time, encrypted, only while the site is
+open, stopped by logging out, team reminders only to the right people). To run them against PostgreSQL, set
 `DATABASE_URL` first.
 
 ## Files
@@ -210,6 +247,7 @@ members see shared items, leaving or being removed makes them private again). To
 server.js          the web server and all /api routes
 lib/auth.js        passwords, logins, recovery codes, rate limits
 lib/db.js          database (PostgreSQL, or a built-in SQLite file)
+lib/push.js        reminder alerts sent by the server (Web Push)
 lib/validate.js    checks every task and note before saving
 public/            the website itself (HTML, CSS, JavaScript, icons)
 test/api.test.js   automatic checks
