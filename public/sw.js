@@ -49,8 +49,8 @@ function shell(e, req, key) {
   });
 }
 
-// A reminder sent by the server at its time (Web Push). It arrives even when the site's tab is
-// paused or unloaded by the browser. The same tag as the page's own alert, so it never shows twice.
+// A reminder sent by the server at its time (Web Push). It arrives even when no tab of the site is
+// open, or its tab is paused or unloaded by the browser. The same tag as the page's own alert, so it never shows twice.
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (x) { d = {}; }
@@ -68,17 +68,6 @@ self.addEventListener('push', (e) => {
     body: JSON.stringify({ tag: d.tag, at: d.at, base: d.base })
   })).catch(() => {}));
 });
-
-// When a tab of the site closes, and no other tab of it is open in this browser after a few
-// seconds, tell the server to stop sending reminder alerts here until the site is opened again.
-self.addEventListener('message', (e) => {
-  if (e.data && e.data.type === 'away' && typeof e.data.endpoint === 'string') e.waitUntil(away(e.data.endpoint));
-});
-async function away(endpoint) {
-  await new Promise((done) => setTimeout(done, 4000));
-  if ((await self.clients.matchAll({ type: 'window' })).length) return;
-  await fetch('/api/push/away', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint }) }).catch(() => {});
-}
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

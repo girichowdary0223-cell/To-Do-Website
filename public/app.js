@@ -818,8 +818,8 @@ async function notify(t){
 }
 /* ---------- reminder alerts from the server (Web Push) ---------- */
 // With pop-up alerts allowed, the server also sends each reminder at its time, so it arrives even
-// when this tab has been in the background long enough for the browser to pause or unload it.
-// The page checks in every minute; when the last tab closes, the worker tells the server "away".
+// when this tab is closed, or paused or unloaded by the browser, as long as the browser is running.
+// A running page checks in every minute, and tells the server about reminders it rang itself.
 let pushEp='',lastBeat=0;
 const canPush=canNote&&'serviceWorker' in navigator&&'PushManager' in window;
 const keyBytes=k=>{const s=atob(k.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(s,c=>c.charCodeAt(0))};
@@ -857,7 +857,8 @@ async function pushOff(){
  try{await api('DELETE','/api/push/subscribe',{endpoint:ep})}catch(e){}
  try{const reg=await navigator.serviceWorker.ready,s=await reg.pushManager.getSubscription();if(s)await s.unsubscribe()}catch(e){}
 }
-addEventListener('pagehide',()=>{try{if(pushEp&&navigator.serviceWorker.controller)navigator.serviceWorker.controller.postMessage({type:'away',endpoint:pushEp})}catch(e){}});
+// this page rang a reminder: the server then sends no alert for it to this browser
+function rang(tag,at){if(me&&at)api('POST','/api/push/rang',pushEp?{tag,at,endpoint:pushEp}:{tag,at}).catch(()=>{})}
 addEventListener('pageshow',e=>{if(e.persisted&&me)pushSetup()});
 function closeNotes(id){try{if(swReg)swReg.getNotifications({tag:'task-'+id}).then(ns=>ns.forEach(n=>n.close()),()=>{})}catch(e){}}
 $('#test').addEventListener('click',()=>{unlock();setTimeout(()=>{if(ac&&ac.state==='running'){chime();toast('That is the reminder chime.')}else toast('Sound is blocked in this browser; reminders will still pop up on screen.')},150)});
@@ -910,7 +911,7 @@ function check(fresh){
   // well past its time: this tab was probably paused, and the server may have sent it already
   if(pushEp&&!fresh&&now-due>12e4){late=true;continue}
   T.put(Object.assign({},t,{fired:true}));
-  ring(t.id);
+  ring(t.id);rang('task-'+t.id,due);
  }
  // team reminders set by someone else for "me and my team"
  for(const t of [...SH.tasks.values()]){
@@ -921,7 +922,7 @@ function check(fresh){
   if(!st.due||st.due>now||(!st.snz&&st.due<from-6e4)||now-st.due>864e5)continue;
   if(pushEp&&!fresh&&now-st.due>12e4){late=true;continue}
   R.put({id:rKey(t),at:st.base,fired:true,snz:st.snz});
-  ring(t.key);
+  ring(t.key);rang('task-'+t.key,st.due);
  }
  if(late&&now-lateAt>3e4){lateAt=now;Promise.all([T.load(),R.load()]).then(()=>check(true),()=>check(true))}
 }

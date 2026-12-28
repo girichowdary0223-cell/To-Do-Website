@@ -22,9 +22,10 @@ see their tasks and notes, on any phone or laptop.
 - **Reminders**: they ring while the site is open in a browser tab, whether
   the tab is on screen or minimized. With pop-up alerts allowed, the server
   also sends each reminder to the browser at its time, so it pops up even when
-  the browser has paused or unloaded a tab left in the background. When the
-  browser is closed nothing rings, and a reminder whose time passed while it
-  was closed stays quiet and shows as "passed".
+  the site's tab is closed or paused, as long as the browser is running. When
+  the browser is closed nothing rings, and a reminder whose time passed while
+  it was closed stays quiet and shows as "passed" (Android phones can still
+  get pop-up alerts with Chrome closed).
 
 ---
 
@@ -65,7 +66,9 @@ Pick one:
 
 - **Built in**: in Render, open your service, then **Environment**, and add
   `KEEP_AWAKE` with the value `on`. The server then visits its own address
-  every 10 minutes, only while someone has had the site open in the last day.
+  every 10 minutes, only while a reminder is coming up for someone who gets
+  pop-up alerts. With nothing coming up it may sleep; adding a reminder means
+  visiting the site, which wakes it.
   A service that never sleeps uses up to about 744 of Render's 750 free hours
   a month, so do this only if it is your only free Render service.
 - **Outside monitor**: make a free monitor at a site such as UptimeRobot that
@@ -191,16 +194,21 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
 - After a person taps **Allow pop-up alerts**, the system notification
   appears too, even when another window is in front. This needs https (or
   `localhost`).
-- **Alerts sent by the server**: browsers pause, and later unload, tabs
-  that stay in the background for a long time, and then the page itself
-  cannot ring. So once pop-up alerts are allowed, the server also sends each
-  reminder to that browser at its time (Web Push, through the browser's own
-  push service: Google for Chrome, Mozilla for Firefox, Microsoft for Edge,
-  Apple for Safari). It arrives as a pop-up even when the tab is paused or
-  unloaded. Nothing to set up: the server makes its own keys on first start.
-  - It is only sent while the site is open in that browser: when the last
-    tab of the site closes, the browser tells the server to stop, and a
-    browser not heard from for a day is left alone. Logging out also stops it.
+- **Alerts sent by the server**: the page can only ring while its tab is
+  open and running, and browsers pause, and later unload, tabs that stay in
+  the background. So once pop-up alerts are allowed, the server also sends
+  each reminder to that browser at its time (Web Push, through the browser's
+  own push service: Google for Chrome, Mozilla for Firefox, Microsoft for
+  Edge, Apple for Safari). It arrives as a pop-up even when no tab of the site
+  is open, or its tab is paused or unloaded, as long as the browser is
+  running. Nothing to set up: the server makes its own keys on first start.
+  - It goes to every browser where the person is logged in and allowed
+    pop-up alerts. Logging out on a browser stops it there, and so does
+    blocking notifications for the site, or not using the site on that
+    browser for 30 days (the login runs out).
+  - A browser whose open page already rang a reminder is not sent it again.
+    A tab that checked in during the last 2½ minutes gets 8 seconds to ring it
+    first; after that the alert is sent.
   - The pop-up and the page's own alert share one label, so a reminder never
     shows twice. When the pop-up has shown, the page does not ring it again.
   - If the computer was asleep at the reminder time, the alert is dropped
@@ -208,13 +216,16 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
   - The server must be awake at the reminder time. See
     [Keeping a free server awake](#keeping-a-free-server-awake).
 - When the browser is closed, nothing rings. Reminders that passed while it
-  was closed do not ring later; the list shows them as "passed".
+  was closed do not ring later; the list shows them as "passed". (An alert
+  sent while a computer's browser is closed is dropped after 5 minutes.
+  Android phones get alerts even when Chrome is closed, because Android
+  delivers them for Chrome.)
 - Phones pause pages that are not on screen to save battery. With pop-up
-  alerts allowed, reminders still pop up while the site stays open in a tab
-  (Android Chrome; on iPhone, only after adding the site to the Home Screen).
+  alerts allowed, reminders still pop up (Android Chrome; on iPhone, only
+  after adding the site to the Home Screen).
 - **Team reminders**: when a shared task's reminder is set to "Me and my
   team", it also rings for each team member at that time, with the same rules
-  (only while the site is open in their browser). Each person can snooze or
+  (on the page while it is open, and as a pop-up alert). Each person can snooze or
   dismiss it for themselves; only the person who made the task can mark it
   done.
 
@@ -237,8 +248,9 @@ login by email and by mobile number, wrong passwords, password reset with
 the recovery code, keeping each person's data separate, size limits, attack
 protection, rate limits, the ticks in the notes checklist, and teams (only
 members see shared items, leaving or being removed makes them private again), and
-reminder alerts from the server (sent on time, encrypted, only while the site is
-open, stopped by logging out, team reminders only to the right people). To run them against PostgreSQL, set
+reminder alerts from the server (sent on time, encrypted, even with no tab of the
+site open, not again to a browser whose page rang it, stopped by logging out,
+team reminders only to the right people). To run them against PostgreSQL, set
 `DATABASE_URL` first.
 
 ## Files

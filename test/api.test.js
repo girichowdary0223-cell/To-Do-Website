@@ -33,7 +33,7 @@ before(async () => {
   await new Promise((r) => pushSvc.listen(PUSH_PORT, '127.0.0.1', r));
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'planner-test-'));
   proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(__dirname, '..', 'server.js')], {
-    env: Object.assign({}, process.env, { PORT: String(PORT), DATA_DIR: dataDir, PUSH_SCAN_MS: '300', PUSH_TEST_PREFIX: `http://127.0.0.1:${PUSH_PORT}/` }),
+    env: Object.assign({}, process.env, { PORT: String(PORT), DATA_DIR: dataDir, PUSH_SCAN_MS: '300', PUSH_PAGE_WAIT_MS: '0', PUSH_TEST_PREFIX: `http://127.0.0.1:${PUSH_PORT}/` }),
     stdio: ['ignore', 'pipe', 'inherit']
   });
   await new Promise((resolve, reject) => {
@@ -298,7 +298,7 @@ function wallNow(tz) {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
 
-test('reminder alerts: the server sends each reminder at its time, only while the site is open', async () => {
+test('reminder alerts: the server sends each reminder at its time, even with no tab of the site open', async () => {
   const c = client();
   assert.equal((await c('POST', '/api/signup', { login: `push.${RUN}@example.com`, via: 'email', password: 'push-pass-1' })).status, 200);
   const key = (await c('GET', '/api/push/key')).json.key;
@@ -337,20 +337,28 @@ test('reminder alerts: the server sends each reminder at its time, only while th
   await sleep(1200);
   assert.deepEqual(to('laptop-' + RUN).map((x) => br.read(x.body).text).sort(), ['Call the bank', 'Tea break']);
 
-  // the page was open and already rang it: not sent again
+  // this browser's own page rang it (and said so): no alert sent to it
   await c('POST', '/api/push/beat', { endpoint: br.endpoint });
-  await c('PUT', '/api/tasks/r5', { text: 'Rang on the page', date: '2026-12-25', time: '09:00', snz: Date.now() + 300, fired: true });
+  const at5 = Date.now() + 300;
+  await c('PUT', '/api/tasks/r5', { text: 'Rang on the page', date: '2026-12-25', time: '09:00', snz: at5 });
+  assert.equal((await c('POST', '/api/push/rang', { tag: 'task-r5', at: at5, endpoint: br.endpoint })).status, 200);
+  await c('PUT', '/api/tasks/r5', { text: 'Rang on the page', date: '2026-12-25', time: '09:00', snz: at5, fired: true });
+  assert.equal((await c('POST', '/api/push/rang', { tag: '<b>', at: at5 })).status, 400);
+  // its time had already passed when it was set (marked rung without ringing): not sent
+  const w2 = wallNow('Asia/Kolkata');
+  await c('PUT', '/api/tasks/r5b', { text: 'Set for a time just passed', date: w2.date, time: w2.time, fired: true });
   await sleep(1200);
   assert.equal(to('laptop-' + RUN).length, 2);
 
-  // the last tab closed ("away"): nothing is sent until the site is open again
-  await c('POST', '/api/push/away', { endpoint: br.endpoint });
-  await c('PUT', '/api/tasks/r6', { text: 'While away', date: '2026-12-25', time: '09:00', snz: Date.now() + 300 });
+  // no tab of the site open in this browser, and another browser's page already rang it: still sent here
+  const at6 = Date.now() + 300;
+  await c('PUT', '/api/tasks/r6', { text: 'Tab closed', date: '2026-12-25', time: '09:00', snz: at6 });
+  await c('POST', '/api/push/rang', { tag: 'task-r6', at: at6 }); // e.g. the page on the phone rang it
+  await c('PUT', '/api/tasks/r6', { text: 'Tab closed', date: '2026-12-25', time: '09:00', snz: at6, fired: true });
   await sleep(1200);
-  assert.equal(to('laptop-' + RUN).length, 2);
-  await c('POST', '/api/push/beat', { endpoint: br.endpoint });
-  await sleep(900);
-  assert.equal(br.read(to('laptop-' + RUN)[2].body).text, 'While away'); // still within its 10 minutes
+  assert.equal(to('laptop-' + RUN).length, 3);
+  assert.equal(br.read(to('laptop-' + RUN)[2].body).text, 'Tab closed');
+  assert.equal((await c('POST', '/api/push/away', { endpoint: br.endpoint })).status, 404); // no more "away"
 
   // logging out on that browser stops its alerts
   const other = client();
