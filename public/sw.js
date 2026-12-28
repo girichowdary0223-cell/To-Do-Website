@@ -61,6 +61,7 @@ self.addEventListener('push', (e) => {
     body: String(d.text || 'You have a reminder in Planner.').slice(0, 500),
     tag: String(d.tag || 'reminder').slice(0, 200),
     requireInteraction: true,
+    vibrate: [300, 150, 300, 150, 300], // phones buzz even with the sound turned down
     icon: '/icon-192.png',
     badge: '/icon-192.png'
   }).then(() => d.tag && fetch('/api/push/shown', { // it rang: the page will not ring it again later

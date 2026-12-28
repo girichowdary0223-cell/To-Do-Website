@@ -794,12 +794,24 @@ addEventListener('pointerdown',unlock,true);
 addEventListener('keydown',unlock,true);
 function chime(){
  if(!ac||ac.state!=='running')return;
- const t0=ac.currentTime+.02;
- [880,1175,1568].forEach((f,i)=>{
-  const o=ac.createOscillator(),g=ac.createGain(),s=t0+i*.18;
-  o.type='sine';o.frequency.value=f;
-  g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(.3,s+.02);g.gain.exponentialRampToValueAtTime(.0001,s+.7);
-  o.connect(g);g.connect(ac.destination);o.start(s);o.stop(s+.75);
+ chimeInto(ac,ac.currentTime+.02);
+}
+// A loud alarm chime: as loud as the device's volume allows (the system volume still sets the
+// limit; no website can go past it). Bright tones at the pitches the ear hears best, rung twice,
+// then a compressor and a soft limiter bring it up to full level without crackling.
+function chimeInto(ctx,t0){
+ const comp=ctx.createDynamicsCompressor(),pre=ctx.createGain(),drive=ctx.createWaveShaper(),out=ctx.createGain();
+ comp.threshold.value=-30;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=.002;comp.release.value=.2;
+ const n=1024,curve=new Float32Array(n),k=3;
+ for(let i=0;i<n;i++){const x=i/(n-1)*2-1;curve[i]=Math.tanh(k*x)/Math.tanh(k)}
+ drive.curve=curve;pre.gain.value=2.2;out.gain.value=.97;
+ comp.connect(pre);pre.connect(drive);drive.connect(out);out.connect(ctx.destination);
+ const wave=ctx.createPeriodicWave(new Float32Array([0,0,0,0,0]),new Float32Array([0,1,.5,.3,.18]));
+ [[1568,0],[2093,.15],[2637,.3],[1568,.6],[2093,.75],[2637,.9]].forEach(([f,d])=>{
+  const o=ctx.createOscillator(),g=ctx.createGain(),s=t0+d;
+  o.setPeriodicWave(wave);o.frequency.value=f;
+  g.gain.setValueAtTime(.0001,s);g.gain.exponentialRampToValueAtTime(1,s+.01);g.gain.exponentialRampToValueAtTime(.0001,s+.5);
+  o.connect(g);g.connect(comp);o.start(s);o.stop(s+.55);
  });
 }
 const canNote='Notification' in window&&window.isSecureContext;
@@ -812,7 +824,7 @@ $('#alrt-btn').addEventListener('click',()=>{
 async function notify(t){
  if(!(canNote&&Notification.permission==='granted'))return;
  const title=t.inc?'Team reminder from '+t.by:'Reminder';
- const opts={body:t.text,tag:'task-'+(t.inc?t.key:t.id),requireInteraction:true,icon:'/icon-192.png',badge:'/icon-192.png'};
+ const opts={body:t.text,tag:'task-'+(t.inc?t.key:t.id),requireInteraction:true,vibrate:[300,150,300,150,300],icon:'/icon-192.png',badge:'/icon-192.png'};
  try{if(swReg){await swReg.showNotification(title,opts);return}}catch(e){}
  try{const n=new Notification(title,opts);n.onclick=()=>{window.focus();n.close()}}catch(e){}
 }

@@ -191,6 +191,11 @@ computer, a server, a Docker volume, or a hosting "persistent disk".
   including a minimized tab or a tab in the background. A chime plays, a
   large yellow reminder appears, and the person can mark the task **done**
   or **snooze** it for 5 or 15 minutes.
+- The chime is a loud alarm sound, brought up to full level, so it is as loud
+  as the device's volume allows. No website can play sound above the system
+  volume, or at all when it is muted, so keep the volume up. Pop-up alerts
+  also ask phones to vibrate, which works with the sound turned down (if the
+  phone's notification settings for the browser allow vibration).
 - After a person taps **Allow pop-up alerts**, the system notification
   appears too, even when another window is in front. This needs https (or
   `localhost`).
