@@ -372,8 +372,8 @@ function render(){
  $$('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.f===filter)));
  const s=term.toLowerCase();
  const list=all.filter(t=>match(t,filter,today)&&(!s||t.text.toLowerCase().includes(s)));
- list.sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'99').localeCompare(b.time||'99')||a.created-b.created);
- if(filter==='done')list.reverse();
+ // newest first: latest date at the top; within a day, the later time first
+ list.sort((a,b)=>b.date.localeCompare(a.date)||(b.time||'99').localeCompare(a.time||'99')||b.created-a.created);
  const ae=document.activeElement,tr=ae&&rowsEl.contains(ae)?ae.closest('tr'):null,fid=tr&&tr.dataset.id,fa=ae&&ae.dataset&&ae.dataset.a;
  rowsEl.innerHTML=list.length?list.map((t,i)=>row(t,list[i-1],now,today)).join(''):empty(all.length>0);
  if(fid&&fa){const el=rowsEl.querySelector('tr[data-id="'+CSS.escape(fid)+'"] [data-a="'+fa+'"]');if(el)el.focus()}
