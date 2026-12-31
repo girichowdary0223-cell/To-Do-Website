@@ -151,6 +151,9 @@ test('notes checklist keeps which lines are ticked', async () => {
   // older notes saved without ticks read back with none
   assert.equal((await a('PUT', '/api/notes/n4', { kind: 'thought', body: 'Just text' })).status, 200);
   assert.deepEqual((await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n4').checks, []);
+  // casual information notes keep their type
+  assert.equal((await a('PUT', '/api/notes/n5', { kind: 'casual', title: 'Useful numbers', body: 'Plumber 98765' })).status, 200);
+  assert.equal((await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n5').kind, 'casual');
   // untick everything
   await a('PUT', '/api/notes/n3', Object.assign({}, note, { checks: [] }));
   n3 = (await a('GET', '/api/notes')).json.items.find((n) => n.id === 'n3');

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Planner</title>
-<meta name="description" content="Your to-do list with reminders, and notes for meetings, discussions and thoughts. Create a free account with your email or mobile number.">
+<meta name="description" content="Your to-do list with reminders, and notes for meetings, discussions, thoughts and casual information. Create a free account with your email or mobile number.">
 <meta name="theme-color" content="#d8d8d4">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -131,6 +131,7 @@
    <button type="button" data-new="meeting"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><path d="M14.5 14.6a4.5 4.5 0 0 1 6 4.4"/></svg></span><span><b>Meeting note</b><small>Points, decisions, action items</small></span></button>
    <button type="button" data-new="discussion"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-4-3h-3"/></svg></span><span><b>Discussion</b><small>What was said and agreed</small></span></button>
    <button type="button" data-new="thought"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17h6"/><path d="M10 20.5h4"/><path d="M8.5 14.5A6 6 0 1 1 15.5 14.5c-.6.5-.9 1.3-.9 2.5H9.4c0-1.2-.3-2-.9-2.5z"/></svg></span><span><b>My thought</b><small>Ideas and things to remember</small></span></button>
+   <button type="button" data-new="casual"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg></span><span><b>Casual information</b><small>Just a title and notes</small></span></button>
   </div>
  </div>
 </section>
@@ -164,6 +165,7 @@
     <button type="button" data-k="meeting" aria-pressed="false">Meeting <span id="nc-meeting">0</span></button>
     <button type="button" data-k="discussion" aria-pressed="false">Discussion <span id="nc-discussion">0</span></button>
     <button type="button" data-k="thought" aria-pressed="false">Thought <span id="nc-thought">0</span></button>
+    <button type="button" data-k="casual" aria-pressed="false">Casual <span id="nc-casual">0</span></button>
     <button type="button" data-k="imp" aria-pressed="false">Important <span id="nc-imp">0</span></button>
     <button type="button" data-k="shared" aria-pressed="false" id="k-shared" hidden>Shared <span id="nc-shared">0</span></button>
    </div>
@@ -172,7 +174,7 @@
   <div class="ned" id="ned">
    <div class="ned-empty" id="ned-empty">
     <svg viewBox="0 0 120 96" aria-hidden="true"><rect x="14" y="4" width="92" height="88" rx="10"/><path d="M14 22h92"/><path d="M30 40h60M30 54h60M30 68h38"/><path d="M8 34h12M8 52h12M8 70h12"/></svg>
-    <p><b>Pick a note, or start a new one</b><br>Use the buttons above for a meeting, a discussion or a thought.</p>
+    <p><b>Pick a note, or start a new one</b><br>Use the buttons above for a meeting, a discussion, a thought or casual information.</p>
    </div>
    <div id="ned-body" hidden>
     <div class="ntop">
@@ -181,6 +183,7 @@
       <label><input type="radio" name="nk" value="meeting"><span>Meeting</span></label>
       <label><input type="radio" name="nk" value="discussion"><span>Discussion</span></label>
       <label><input type="radio" name="nk" value="thought"><span>Thought</span></label>
+      <label><input type="radio" name="nk" value="casual"><span>Casual</span></label>
      </div>
      <button type="button" class="ghost tog" id="n-imp" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4L17 12H5"/></svg>Important</button>
      <button type="button" class="ib" id="n-del" aria-label="Delete note" title="Delete note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15"/><path d="M10 7V4.5h4V7"/><path d="M6.5 7l1 13h9l1-13"/></svg></button>
@@ -194,13 +197,15 @@
     </div>
     <div class="nshare" id="n-sharebox" hidden><label>Who can see this note<select id="n-share"></select></label></div>
     <p class="byline" id="n-by" hidden></p>
-    <h2 class="nh">Key points</h2>
-    <form id="n-pform" class="pform" autocomplete="off">
-     <input id="n-point" type="text" maxlength="300" placeholder="Type a point and press Enter" aria-label="New point" enterkeyhint="enter">
-     <button type="submit" class="solid">Add</button>
-    </form>
-    <p class="hint" id="n-pempty">Flag the important points, or send action items straight to your to-do list.</p>
-    <ol class="points" id="n-points"></ol>
+    <div id="n-kp">
+     <h2 class="nh">Key points</h2>
+     <form id="n-pform" class="pform" autocomplete="off">
+      <input id="n-point" type="text" maxlength="300" placeholder="Type a point and press Enter" aria-label="New point" enterkeyhint="enter">
+      <button type="submit" class="solid">Add</button>
+     </form>
+     <p class="hint" id="n-pempty">Flag the important points, or send action items straight to your to-do list.</p>
+     <ol class="points" id="n-points"></ol>
+    </div>
     <h2 class="nh" id="n-lines-h">Notes</h2>
     <div id="n-lines" class="lines" role="list" aria-labelledby="n-lines-h"></div>
     <p class="saved" id="n-saved"></p>

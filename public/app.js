@@ -96,7 +96,7 @@ function cleanTask(x){
 }
 const teamId=v=>/^[A-Za-z0-9_-]{1,60}$/.test(String(v||''))?String(v):'';
 const taskBody=t=>({text:t.text,date:t.date,time:t.time,done:t.done,fired:t.fired,snz:t.snz,created:t.created,team:t.team||'',tr:!!(t.team&&t.tr)});
-const KINDS={meeting:'Meeting',discussion:'Discussion',thought:'Thought'};
+const KINDS={meeting:'Meeting',discussion:'Discussion',thought:'Thought',casual:'Casual'};
 const KIND_IDS=Object.keys(KINDS);
 function cleanNote(x){
  if(!x||typeof x!=='object')return null;
@@ -487,16 +487,18 @@ $('#e-del').addEventListener('click',()=>{const id=edId;ed.close();removeTask(id
 /* ---------- notes ---------- */
 const nWrap=$('#notes-wrap'),nList=$('#nitems'),nEd=$('#ned'),pl=$('#n-points'),nLines=$('#n-lines');
 let nf='all',nterm='',openId=null;
-const nTitle=n=>n.title.trim()||(n.kind==='thought'?'Untitled thought':'Untitled '+KINDS[n.kind].toLowerCase()+' note');
-const nPrev=n=>{const p=n.points.find(p=>p.t.trim());return(n.body.trim()||(p?p.t:'')).slice(0,160)};
-const nImp=n=>n.imp||n.points.some(p=>p.imp);
+const nTitle=n=>n.title.trim()||(n.kind==='thought'?'Untitled thought':n.kind==='casual'?'Untitled casual information':'Untitled '+KINDS[n.kind].toLowerCase()+' note');
+// casual information notes have no key points: any kept from another type stay hidden (and come back if it changes back)
+const nPts=n=>n.kind==='casual'?[]:n.points;
+const nPrev=n=>{const p=nPts(n).find(p=>p.t.trim());return(n.body.trim()||(p?p.t:'')).slice(0,160)};
+const nImp=n=>n.imp||nPts(n).some(p=>p.imp);
 const nTicks=n=>{const cs=new Set(n.checks||[]);let all=0,done=0;n.body.split('\n').forEach((l,i)=>{if(l.trim()){all++;if(cs.has(i))done++}});return[done,all]};
 const nEmpty=n=>!n.title.trim()&&!n.body.trim()&&!n.points.some(p=>p.t.trim());
-const nFind=n=>(n.title+' '+n.body+' '+n.points.map(p=>p.t).join(' ')).toLowerCase();
+const nFind=n=>(n.title+' '+n.body+' '+nPts(n).map(p=>p.t).join(' ')).toLowerCase();
 const wide=()=>matchMedia('(min-width:900px)').matches;
 const nKey=n=>n.inc?n.key:n.id;
 function nItem(n){
- const d=new Date(n.created),c=n.points.length,[td,ta]=nTicks(n),k=nKey(n),team=sharedTeam(n);
+ const d=new Date(n.created),c=nPts(n).length,[td,ta]=nTicks(n),k=nKey(n),team=sharedTeam(n);
  const share=n.inc?`<span class="kt team">From ${esc(n.by)} · ${esc(n.teamName)}</span>`:team?`<span class="kt team">Shared · ${esc(team.name)}</span>`:'';
  return `<button type="button" class="ni" data-nid="${esc(k)}" aria-current="${k===openId}">
 <span class="nd"><span>${d.getFullYear()}</span><span>${DM.format(d)}</span><span>${WS.format(d)}</span><span>${tm(n.created)}</span></span>
@@ -507,14 +509,14 @@ function nItem(n){
 }
 function renderNotes(remote){
  const all=[...N.items.values(),...SH.notes.values()].sort((a,b)=>b.created-a.created);
- const cnt={all:all.length,meeting:0,discussion:0,thought:0,imp:0,shared:0};
+ const cnt={all:all.length,meeting:0,discussion:0,thought:0,casual:0,imp:0,shared:0};
  all.forEach(n=>{cnt[n.kind]++;if(nImp(n))cnt.imp++;if(sharedTeam(n))cnt.shared++});
  Object.keys(cnt).forEach(k=>{$('#nc-'+k).textContent=cnt[k]});
  $$('#kinds button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.k===nf)));
  const s=nterm.toLowerCase();
  const list=all.filter(n=>(nf==='all'||(nf==='imp'?nImp(n):nf==='shared'?!!sharedTeam(n):n.kind===nf))&&(!s||nFind(n).includes(s)));
  const ae=document.activeElement,fid=ae&&nList.contains(ae)?ae.dataset.nid:null;
- nList.innerHTML=list.length?list.map(nItem).join(''):`<p class="nempty">${!all.length?'No notes yet. Start a meeting note, a discussion or a thought with the buttons above.':s?'No notes contain “'+esc(nterm)+'”.':'No notes of this type yet.'}</p>`;
+ nList.innerHTML=list.length?list.map(nItem).join(''):`<p class="nempty">${!all.length?'No notes yet. Start a meeting note, a discussion, a thought or casual information with the buttons above.':s?'No notes contain “'+esc(nterm)+'”.':'No notes of this type yet.'}</p>`;
  if(fid){const el=nList.querySelector('[data-nid="'+CSS.escape(fid)+'"]');if(el)el.focus()}
  $('#h-notes').textContent=all.length?all.length+' note'+(all.length>1?'s':'')+(cnt.imp?' · '+cnt.imp+' important':''):'No notes yet';
  if(openId&&!noteByKey(openId)){closeNote();return}
@@ -543,6 +545,8 @@ function fillNote(){
  $('#ned-empty').hidden=true;$('#ned-body').hidden=false;
  nEd.classList.toggle('ro',ro);
  $('#n-title').value=n.title;$('#n-title').readOnly=ro;
+ $('#n-title').placeholder=n.kind==='casual'?'Title, for example Useful phone numbers':'Title, for example Weekly team meeting';
+ $('#n-kp').hidden=n.kind==='casual';
  $$('input[name=nk]').forEach(r=>{r.checked=r.value===n.kind;r.disabled=ro});
  $('#n-imp').setAttribute('aria-pressed',String(n.imp));
  $('#n-imp').hidden=ro;$('#n-del').hidden=ro;$('#n-pform').hidden=ro;
@@ -659,7 +663,7 @@ nLines.addEventListener('click',e=>{if(e.target===nLines){const l=rowsOf().pop()
 let growRaf=0;
 addEventListener('resize',()=>{cancelAnimationFrame(growRaf);growRaf=requestAnimationFrame(()=>{if(openId)growLines()})});
 nEd.addEventListener('focusout',()=>N.flushAll());
-$('#kseg').addEventListener('change',e=>{if(e.target.name==='nk')edit(n=>{n.kind=e.target.value})});
+$('#kseg').addEventListener('change',e=>{if(e.target.name==='nk'){edit(n=>{n.kind=e.target.value});fillNote()}});
 $('#n-imp').addEventListener('click',()=>{const n=edit(n=>{n.imp=!n.imp});if(n)$('#n-imp').setAttribute('aria-pressed',String(n.imp))});
 $('#n-del').addEventListener('click',()=>{
  const n=N.items.get(openId);if(!n)return;

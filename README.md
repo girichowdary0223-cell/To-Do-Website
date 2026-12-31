@@ -6,10 +6,11 @@ see their tasks and notes, on any phone or laptop.
 
 - **To-do list**: Year, Date and Day columns, with an optional reminder time
   on each task.
-- **Notes**: for meetings, discussions and your own thoughts. Each note has
-  quick key points (mark one as important, or turn it into a to-do) and a
-  notes checklist: every line has its own tick box and Enter starts a new
-  line. Everything saves by itself.
+- **Notes**: for meetings, discussions, your own thoughts and casual
+  information. Each note has quick key points (mark one as important, or turn
+  it into a to-do) and a notes checklist: every line has its own tick box and
+  Enter starts a new line. A casual information note is simpler: just a title
+  and the notes checklist, with no key points. Everything saves by itself.
 - **Loading screen**: a 3D logo cube and the name "Planner" animate while
   the site starts. After the first visit the browser keeps a copy of the page
   (not anyone's data), so while a free server is waking up the animation
